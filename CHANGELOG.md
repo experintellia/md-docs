@@ -90,6 +90,11 @@ All notable changes to MD-Docs are documented here. This project adheres to
   progress bar shows; after 10 seconds the document appears regardless.
 
 ### Fixed
+- A double tap or double-click on a line with hidden markup selects the word
+  under it. The first press revealed the line's `**` or `# ` at once, which
+  shifted the text, so the second landed elsewhere: on the word beside it, or
+  a `*`. A press that only places the caret now waits half a second before
+  revealing.
 - Bold, italic or strikethrough on a select-all of a long document no longer
   takes seconds: 20,000 lines went from 4.6 s to 0.3 s.
 - Typing and moving the caret in a long document is quicker. Every keystroke
