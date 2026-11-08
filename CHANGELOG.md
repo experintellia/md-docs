@@ -43,6 +43,11 @@ All notable changes to MD-Docs are documented here. This project adheres to
   progress bar shows; after 10 seconds the document appears regardless.
 
 ### Fixed
+- A double tap or double-click on a line with hidden markup selects the word
+  under it. The first press revealed the line's `**` or `# ` at once, which
+  shifted the text, so the second landed elsewhere: on the word beside it, or
+  a `*`. A press that only places the caret now waits half a second before
+  revealing.
 - Clicking a link no longer closes the app on Delta Chat Desktop. y-webxdc
   answered the `beforeunload` that Desktop fires for its "Open link?" dialog
   by closing the window itself; that listener is no longer registered, and
