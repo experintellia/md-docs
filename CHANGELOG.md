@@ -16,6 +16,11 @@ All notable changes to MD-Docs are documented here. This project adheres to
   not drawn yet: the sign is read and ignored.
 - Strikethrough has a shortcut, Ctrl/Cmd+Shift+X, and a toolbar button on wide
   screens.
+- Highlights, as in Obsidian: `==text==` is drawn highlighted, and nests with
+  bold, italic and strikethrough. A color emoji right after the opening `==`
+  picks the color: `==🔴Important==` is red, 🟠 orange, 🟡 yellow, 🟢 green,
+  🔵 blue, 🟣 purple. The `==` and the emoji are hidden off the line, as the
+  other markup is.
 
 ### Changed
 - A table too wide for the screen scrolls sideways instead of being squeezed
