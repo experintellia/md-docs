@@ -1,5 +1,5 @@
 import { type EditorView, WidgetType } from '@codemirror/view';
-import { jumpToFootnote } from './footnote.ts';
+import { followFootnote } from './footnote.ts';
 import { MAX_TEX, mathCost, typeset } from './math.ts';
 
 /** A run of cell text, carrying the class the live preview paints it with. */
@@ -70,13 +70,9 @@ export class TableWidget extends WidgetType {
       // it, as on a wide formula (math.ts).
       const scrollbar = wrap.scrollWidth > wrap.clientWidth && event.offsetY >= wrap.clientHeight;
       if (event.target === wrap && scrollbar) return;
-      const ref = target?.closest<HTMLElement>('[data-fn-n], [data-fn-label]');
-      if (ref) {
-        const n = ref.dataset.fnN === undefined ? null : Number(ref.dataset.fnN);
-        if (jumpToFootnote(view, ref.dataset.fnLabel ?? null, n)) {
-          event.preventDefault();
-          return;
-        }
+      if (followFootnote(view, target)) {
+        event.preventDefault();
+        return;
       }
       event.preventDefault();
       // Asked of the DOM, as math.ts does, not remembered: text typed above
