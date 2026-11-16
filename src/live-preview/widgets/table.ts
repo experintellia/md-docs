@@ -85,6 +85,11 @@ export class TableWidget extends WidgetType {
       const cell = tr.appendChild(document.createElement(tag));
       // Logical, so a right-to-left table's "start" is its right-hand edge.
       if (align[column]) cell.style.textAlign = align[column]!;
+      // A short cell is never broken; a longer one wraps, down to the width
+      // the stylesheet keeps for it, which twenty characters about fill. Math
+      // does not count: its source says nothing of its width.
+      const length = segments.reduce((sum, segment) => sum + (segment.math ? 0 : segment.text.length), 0);
+      if (length > 20) cell.className = 'md-table-prose';
       for (const segment of segments) cell.append(node(segment, view, budget));
     });
     return tr;

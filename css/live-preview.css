@@ -236,6 +236,42 @@ html.dark {
   background: var(--toolbar-bg);
 }
 
+/* A list item's wrapped lines start under its text, not back at the margin
+   under its marker: the line is padded by the marker's width and its first
+   row pulled back out by as much. decorations.ts sums that width, --md-hang,
+   from the lengths here, and boxes the marker to it (.md-list-prefix), so the
+   two agree whatever the font, and the text stays put when the caret's line
+   shows `- ` in place of the bullet. */
+.cm-line.md-list {
+  --md-bullet: 1.3em; /* .md-bullet below: its width and its gap */
+  --md-digit: 0.65em; /* a character of `12.`, so `1.` is as wide as a bullet */
+  --md-task: 2em; /* .md-task-checkbox below, its gap and the space after it */
+  --md-space: 0.35em; /* a space of indentation, at its widest */
+  --md-pad: 6px; /* the padding already at the line's start: CodeMirror's */
+  padding-inline-start: calc(var(--md-pad) + var(--md-hang));
+  text-indent: calc(-1 * var(--md-hang));
+}
+.cm-line.md-list[dir="rtl"] { --md-pad: 2px; }
+/* A quote pads the side its bar is on, a callout both, as set above. */
+.cm-line.md-list.md-quote-ltr:not([dir="rtl"]),
+.cm-line.md-list.md-quote-rtl[dir="rtl"],
+.cm-line.md-list.md-callout { --md-pad: 0.7em; }
+.cm-line.md-list.md-callout.md-callout-d2 { --md-pad: calc(1.5em + 3px); }
+.cm-line.md-list.md-callout.md-callout-d3 { --md-pad: calc(2.3em + 6px); }
+/* text-indent is inherited, and would shift what is inside every box on the
+   line: the bullet in its own, a formula, a peer's name flag. */
+.cm-line.md-list > * { text-indent: 0; }
+/* The marker sits against the text, the slack before it, as a browser sets a
+   list's numbers. */
+.md-list-prefix {
+  display: inline-block;
+  min-width: var(--md-hang);
+  text-align: end;
+}
+@media (pointer: coarse) {
+  .cm-line.md-list { --md-task: 2.3em; }
+}
+
 /* List bullet glyph (replaces the raw -, *, + marker on non-active lines) */
 .md-bullet {
   display: inline-block;
@@ -315,6 +351,17 @@ html.dark {
   padding: 0.25em 0.6em;
   /* The table carries its own dir, so `start` is its leading edge. */
   text-align: start;
+  /* A table too wide for the screen scrolls sideways in its wrapper rather
+     than being squeezed to fit. The editor wraps anywhere, mid-word included,
+     so nothing else stops a column: five of them on a phone came out three
+     letters wide. */
+  white-space: pre;
+}
+/* A cell of prose (table.ts) wraps, but its column keeps this much. 40vw, so
+   that two such columns still share a small phone. */
+.md-table .md-table-prose {
+  white-space: pre-wrap;
+  min-width: min(10em, 40vw);
 }
 .md-table th {
   background: var(--toolbar-bg);

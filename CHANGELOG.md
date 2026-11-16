@@ -18,6 +18,14 @@ All notable changes to MD-Docs are documented here. This project adheres to
   screens.
 
 ### Changed
+- A table too wide for the screen scrolls sideways instead of being squeezed
+  to fit, where its words used to break mid-word into columns a few letters
+  wide. A short cell stays on one line; a long one wraps, in a column that
+  keeps a readable width.
+- A list item that wraps continues under its own text rather than back at the
+  margin under its bullet, number or checkbox, and a nested item starts under
+  its parent's text. The text also stays where it is when the cursor enters
+  the line and the bullet turns back into `- `.
 - The editor keeps a 10px gutter at the window's sides, so no box, bar or line
   touches the edge.
 - Bold, italic and strikethrough (buttons and shortcuts) follow the text that
