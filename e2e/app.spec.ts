@@ -264,6 +264,11 @@ test('a drawn ```mermaid block opens full screen, zooms, and closes again', asyn
     await page.mouse.move(200, 200);
     await page.mouse.wheel(0, -300);
     await expect(stage).toHaveAttribute('style', /scale\((?!1\))/);
+    // A drag pans, without selecting the diagram's text.
+    await page.mouse.down();
+    await page.mouse.move(400, 300, { steps: 10 });
+    await page.mouse.up();
+    expect(await page.evaluate(() => getSelection()!.toString())).toBe('');
   }
   await page.keyboard.press('Escape');
   await expect(full).toHaveCount(0);

@@ -163,14 +163,17 @@ function fullScreen(svg: string): void {
   overlay.addEventListener('pointercancel', up);
 
   const release = trapFocus(overlay, close);
+  // On the document: a press on the diagram leaves focus on <body>.
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') done();
+  };
   const done = () => {
+    document.removeEventListener('keydown', onKey);
     overlay.remove();
     release();
   };
   close.addEventListener('click', done);
-  overlay.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') done();
-  });
+  document.addEventListener('keydown', onKey);
 }
 
 /**

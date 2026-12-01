@@ -413,6 +413,9 @@ html.dark {
   overflow: hidden;
   background: var(--bg);
   touch-action: none;
+  /* A drag pans; it must not select the diagram's text. */
+  -webkit-user-select: none;
+  user-select: none;
   cursor: grab;
 }
 .md-mermaid-full:active { cursor: grabbing; }
