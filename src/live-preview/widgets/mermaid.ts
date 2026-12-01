@@ -1,4 +1,7 @@
 import { type EditorView, WidgetType } from '@codemirror/view';
+import { faExpand, faXmark } from '@fortawesome/free-solid-svg-icons';
+import { faSvg } from '../../ui/icon.ts';
+import { trapFocus } from '../../ui/modal.ts';
 
 type Drawn = { svg: string } | { error: string };
 
@@ -80,6 +83,16 @@ function show(el: HTMLElement, d: Drawn): void {
     // and the worker supplies no icon or math markup, which it would not
     // filter. See https://pele.run/security.
     el.innerHTML = d.svg;
+    const expand = el.appendChild(document.createElement('button'));
+    expand.type = 'button';
+    expand.className = 'md-mermaid-expand';
+    expand.title = 'Full screen';
+    expand.setAttribute('aria-label', 'Show diagram full screen');
+    expand.appendChild(faSvg(faExpand));
+    // Not the caret into the editor, as on the copy button; click, so Enter
+    // and Space open it too.
+    expand.addEventListener('mousedown', (event) => { event.preventDefault(); });
+    expand.addEventListener('click', () => { fullScreen(d.svg); });
   } else {
     // Half-typed, unsupported or too big: the source stays up, the reason
     // under it — not in a tooltip, which a phone cannot hover. As text:
@@ -87,6 +100,80 @@ function show(el: HTMLElement, d: Drawn): void {
     el.classList.add('md-mermaid-error');
     el.appendChild(document.createElement('div')).textContent = d.error;
   }
+}
+
+/**
+ * The diagram over the whole window: a drag pans it, the wheel or a pinch
+ * zooms it about the pointer. Closes on its button or Escape.
+ */
+function fullScreen(svg: string): void {
+  const overlay = document.body.appendChild(document.createElement('div'));
+  overlay.className = 'md-mermaid-full';
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-label', 'Diagram');
+  const stage = overlay.appendChild(document.createElement('div'));
+  stage.className = 'md-mermaid-stage';
+  stage.innerHTML = svg;
+  const close = overlay.appendChild(document.createElement('button'));
+  close.type = 'button';
+  close.className = 'md-mermaid-close';
+  close.title = 'Close';
+  close.setAttribute('aria-label', 'Close');
+  close.appendChild(faSvg(faXmark));
+
+  // Fitted to the window by its viewBox, then moved by this.
+  let x = 0, y = 0, s = 1;
+  const place = () => { stage.style.transform = `translate(${x}px, ${y}px) scale(${s})`; };
+  const zoomAt = (factor: number, cx: number, cy: number) => {
+    const f = Math.min(Math.max(s * factor, 0.2), 40) / s;
+    x = cx - (cx - x) * f;
+    y = cy - (cy - y) * f;
+    s *= f;
+    place();
+  };
+
+  overlay.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    zoomAt(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.002)), e.clientX, e.clientY);
+  }, { passive: false });
+
+  // One pointer pans; two pan by their midpoint and zoom by their spread.
+  const down = new Map<number, { x: number; y: number }>();
+  const mid = () => {
+    const [a, b] = [...down.values()];
+    return b ? { x: (a!.x + b.x) / 2, y: (a!.y + b.y) / 2, d: Math.hypot(a!.x - b.x, a!.y - b.y) } : { ...a!, d: 0 };
+  };
+  overlay.addEventListener('pointerdown', (e) => {
+    if (e.target instanceof Element && e.target.closest('button')) return;
+    overlay.setPointerCapture(e.pointerId);
+    down.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  });
+  overlay.addEventListener('pointermove', (e) => {
+    if (!down.has(e.pointerId)) return;
+    const before = mid();
+    down.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const after = mid();
+    x += after.x - before.x;
+    y += after.y - before.y;
+    if (before.d && after.d) zoomAt(after.d / before.d, after.x, after.y);
+    else place();
+  });
+  const up = (e: PointerEvent) => { down.delete(e.pointerId); };
+  overlay.addEventListener('pointerup', up);
+  overlay.addEventListener('pointercancel', up);
+
+  const release = trapFocus(overlay, close);
+  // On the document: a press on the diagram leaves focus on <body>.
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') done();
+  };
+  const done = () => {
+    document.removeEventListener('keydown', onKey);
+    overlay.remove();
+    release();
+  };
+  close.addEventListener('click', done);
+  document.addEventListener('keydown', onKey);
 }
 
 /**
@@ -117,6 +204,7 @@ export class MermaidWidget extends WidgetType {
       // Not on the scrollbar of a diagram or error too wide for the line.
       const scrollbar = el.scrollWidth > el.clientWidth && event.offsetY >= el.clientHeight;
       if (event.target === el && scrollbar) return;
+      if (event.target instanceof Element && event.target.closest('.md-mermaid-expand')) return;
       event.preventDefault();
       view.focus();
       view.dispatch({ selection: { anchor: view.posAtDOM(el) } });
