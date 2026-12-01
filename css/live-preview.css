@@ -367,7 +367,7 @@ html.dark {
    like a `$$` block; until Pele has loaded, or if the diagram does not parse,
    it holds the source. Pele colours its SVG from these, so a theme switch
    needs no redraw. */
-.md-mermaid {
+.md-mermaid, .md-mermaid-full {
   --pele-bg: var(--bg);
   --pele-fg: var(--fg);
   --pele-muted: var(--muted);
@@ -376,6 +376,9 @@ html.dark {
   --pele-surface-alt: var(--code-bg);
   --pele-border: var(--border);
   --pele-accent: var(--accent);
+}
+.md-mermaid {
+  position: relative;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   white-space: pre-wrap;
   text-align: center;
@@ -383,6 +386,51 @@ html.dark {
   overflow-x: auto;
 }
 .md-mermaid svg { font-family: var(--pele-font, sans-serif); }
+/* Top right, like the copy button on a code block; physical for the same
+   reason, the block is pinned left-to-right. */
+.md-mermaid-expand, .md-mermaid-close {
+  position: absolute;
+  top: 0.3em;
+  right: 0.4em;
+  display: flex;
+  padding: 0.35em;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--muted);
+  cursor: pointer;
+}
+.md-mermaid-expand svg, .md-mermaid-close svg { width: 1em; height: 1em; }
+/* Out of the way until wanted where there is a pointer to hover with. */
+@media (hover: hover) {
+  .md-mermaid-expand { opacity: 0; }
+  .md-mermaid:hover .md-mermaid-expand, .md-mermaid-expand:focus-visible { opacity: 1; }
+}
+.md-mermaid-full {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  overflow: hidden;
+  background: var(--bg);
+  touch-action: none;
+  cursor: grab;
+}
+.md-mermaid-full:active { cursor: grabbing; }
+.md-mermaid-close { font-size: 1.25rem; z-index: 1; }
+.md-mermaid-stage {
+  width: 100%;
+  height: 100%;
+  padding: 16px;
+  box-sizing: border-box;
+  transform-origin: 0 0;
+}
+/* Pele sizes its SVG inline; here it fills the window, its viewBox fitted. */
+.md-mermaid-stage svg {
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  font-family: var(--pele-font, sans-serif);
+}
 /* The source, then why it was not drawn: Pele's message, whose `^` points
    into the line above it, hence monospace and no wrapping. */
 .md-mermaid-error {

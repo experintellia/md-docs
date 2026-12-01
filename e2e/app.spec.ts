@@ -239,15 +239,35 @@ test('a ```mermaid block is drawn, and a tap opens its source', async ({ page, i
   // The example from #50.
   await page.keyboard.insertText('```mermaid\npie title NETFLIX\n  "Time spent looking for movie" : 90\n  "Time spent watching it" : 10\n```\n\nafter');
   const diagram = page.locator('.md-mermaid');
-  await expect(diagram.locator('svg')).toBeVisible();
+  await expect(diagram.locator('svg.pele')).toBeVisible();
   await expect(diagram).toContainText('NETFLIX');
   await expect(diagram).not.toHaveClass(/md-mermaid-error/);
-  await press(diagram.locator('svg'), isMobile);
+  await press(diagram.locator('svg.pele'), isMobile);
   await expect(diagram).toHaveCount(0);
   await expect(page.locator('.cm-content')).toContainText('pie title NETFLIX');
   // Leaving it draws it again — from the cache, so at once.
   await page.keyboard.press('ControlOrMeta+End');
-  await expect(page.locator('.md-mermaid svg')).toBeVisible();
+  await expect(page.locator('.md-mermaid svg.pele')).toBeVisible();
+});
+
+test('a drawn ```mermaid block opens full screen, zooms, and closes again', async ({ page, isMobile }) => {
+  await page.keyboard.insertText('```mermaid\nflowchart LR\n  A --> B\n```\n\nafter');
+  const expand = page.locator('.md-mermaid-expand');
+  await page.locator('.md-mermaid svg.pele').hover().catch(() => {});
+  await press(expand, isMobile);
+  const full = page.locator('.md-mermaid-full');
+  await expect(full.locator('svg.pele')).toBeVisible();
+  // Not the source opened under it.
+  await expect(page.locator('.md-mermaid')).toHaveCount(1);
+  const stage = full.locator('.md-mermaid-stage');
+  if (!isMobile) {
+    await page.mouse.move(200, 200);
+    await page.mouse.wheel(0, -300);
+    await expect(stage).toHaveAttribute('style', /scale\((?!1\))/);
+  }
+  await page.keyboard.press('Escape');
+  await expect(full).toHaveCount(0);
+  await expect(page.locator('.md-mermaid svg.pele')).toBeVisible();
 });
 
 test('the mermaid example in the help draws', async ({ page }) => {
@@ -260,7 +280,7 @@ test('the mermaid example in the help draws', async ({ page }) => {
   await page.keyboard.press('Escape');
   await page.locator('.cm-content').click();
   await page.keyboard.insertText(`${example}\n\nafter`);
-  await expect(page.locator('.md-mermaid svg')).toBeVisible();
+  await expect(page.locator('.md-mermaid svg.pele')).toBeVisible();
   await expect(page.locator('.md-mermaid-error')).toHaveCount(0);
 });
 
@@ -271,7 +291,7 @@ test('a ```mermaid block that does not parse keeps its source, the error shown u
   await expect(diagram.locator('div')).toBeVisible();
   await expect(diagram.locator('div')).not.toBeEmpty();
   await expect(diagram).toContainText('flowchart LR\n  A -->');
-  await expect(diagram.locator('svg')).toHaveCount(0);
+  await expect(diagram.locator('svg.pele')).toHaveCount(0);
 });
 
 test('$$ in the middle of a line typesets below the text, as in Obsidian', async ({ page, isMobile }) => {
