@@ -275,6 +275,39 @@ test('a drawn ```mermaid block opens full screen, zooms, and closes again', asyn
   await expect(page.locator('.md-mermaid svg.pele')).toBeVisible();
 });
 
+test('a full-screen diagram pans with one finger and pinch-zooms with two', async ({ page, browserName, isMobile }) => {
+  // Real touch points, which Playwright sends only through Chromium's CDP.
+  test.skip(!isMobile || browserName !== 'chromium');
+  await page.keyboard.insertText('```mermaid\nflowchart LR\n  A --> B --> C --> D --> E\n```\n\nafter');
+  await page.locator('.md-mermaid-expand').tap();
+  const stage = page.locator('.md-mermaid-stage');
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', points: number[][]) => cdp.send('Input.dispatchTouchEvent', {
+    type, touchPoints: points.map(([x, y], id) => ({ x: x!, y: y!, id })),
+  });
+  const gesture = async (from: number[][], to: number[][]) => {
+    await touch('touchStart', from);
+    for (let i = 1; i <= 10; i++) {
+      await touch('touchMove', from.map(([x, y], k) => [x! + (to[k]![0]! - x!) * i / 10, y! + (to[k]![1]! - y!) * i / 10]));
+    }
+    for (let k = to.length; k > 0; k--) await touch('touchEnd', to.slice(0, k - 1));
+  };
+  const transform = async () => (await stage.evaluate((el) => el.style.transform))
+    .match(/[-\d.]+/g)!.map(Number); // [x, y, scale]
+
+  await gesture([[180, 400], [240, 400]], [[60, 400], [360, 400]]);
+  const [x, , scale] = await transform();
+  expect(scale).toBeCloseTo(5);
+  await gesture([[300, 500]], [[150, 500]]);
+  expect((await transform())[0]! - x!).toBeCloseTo(-150, 0);
+  // The page under it neither zoomed nor scrolled.
+  expect(await page.evaluate(() => [visualViewport!.scale, scrollX, scrollY])).toEqual([1, 0, 0]);
+  // A tap straight after a gesture is no tap to Chrome; a person's is.
+  await page.waitForTimeout(300);
+  await page.locator('.md-mermaid-close').tap();
+  await expect(stage).toHaveCount(0);
+});
+
 test('the mermaid example in the help draws', async ({ page }) => {
   // Read off the help, so the example cannot drift into one that fails.
   const example = await page.evaluate(() => {
