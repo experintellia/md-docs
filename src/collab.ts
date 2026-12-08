@@ -69,6 +69,11 @@ export function titleFromMarkdown(line: string): string {
     .trim();
 }
 
+/** How long other people's edits may be missing from the chat before we pass
+ *  them on: past their author's 10 s autosave plus delivery, jittered so that
+ *  several open watchers don't all send. */
+const passOnDelay = (): number => 20_000 + Math.random() * 10_000;
+
 /**
  * @param onDraftSave notified after every attempt to write the on-device crash
  *   net, so a failure reaches the UI when it happens. A polled getter could not:
@@ -77,7 +82,10 @@ export function titleFromMarkdown(line: string): string {
  *   the very failure this exists to report would have been painted a flush late,
  *   or not at all if the user never came back.
  */
-export function createCollab(onDraftSave?: (ok: boolean) => void): Collab {
+export function createCollab(
+  onDraftSave?: (ok: boolean) => void,
+  checkDelay: () => number = passOnDelay,
+): Collab {
   // Wrap webxdc so every update batch carries author + timestamp, and the
   // version timeline can be rebuilt from the channel's replayed update stream.
   const history = setupHistory(window.webxdc);
@@ -188,9 +196,13 @@ export function createCollab(onDraftSave?: (ok: boolean) => void): Collab {
     // Unreadable; see above.
   }
   let restored = false;
+  // Our client IDs: this session's, and earlier ones with edits still missing
+  // from the chat. Edits under these go out under our name, never passed on.
+  const mine = new Set<number>([ydoc.clientID]);
   // Runs before any save, since saveDraft waits for `restored`: this session's
   // ID must be on the list before a draft can hold its edits.
   const markRestored = (stillUnsent: number[]): void => {
+    for (const id of stillUnsent) mine.add(id);
     try {
       localStorage.setItem(OWN_KEY, JSON.stringify([...stillUnsent, ydoc.clientID]));
     } catch {
@@ -249,6 +261,45 @@ export function createCollab(onDraftSave?: (ok: boolean) => void): Collab {
     };
     replayDone.then(applyDraft);
   }
+
+  // Other people's edits can reach us over realtime and never reach the chat:
+  // their author's send was lost, and they don't reopen. Our own edits built on
+  // them do reach it, and a peer with only the chat log then holds ours back,
+  // waiting on the missing text (#39). The draft restore passes them on, but
+  // only at the next start. So while the app is open, a check runs a while
+  // after edits from others arrive, and passes on, quietly as the restore does,
+  // what was already missing from the chat at the check before: held a full
+  // interval, so a send that is only slow usually lands first. Every check
+  // notes what is missing now, and checks repeat while anything is.
+  // ponytail: a lost pure deletion has no clock to miss and isn't detected,
+  // though any pass-on carries the full delete set along.
+  let live = false;
+  void replayDone.then(() => { live = true; });
+  let missing: Uint8Array | null = null;
+  let checkTimer: ReturnType<typeof setTimeout> | undefined;
+  const hasStructs = (update: Uint8Array): boolean => Y.parseUpdateMetaV2(update).to.size > 0;
+  const check = (): void => {
+    checkTimer = undefined;
+    const chat = history.chatStateVector();
+    if (missing) {
+      const still = Y.diffUpdateV2(missing, Y.encodeStateVector(chat));
+      if (hasStructs(still)) history.resend(fromUint8Array(still), title());
+    }
+    // Everything above what the chat holds, bar ours: those go out under our name.
+    const target = new Map(chat);
+    const have = Y.decodeStateVector(Y.encodeStateVector(ydoc));
+    for (const id of mine) target.set(id, Math.max(have.get(id) ?? 0, chat.get(id) ?? 0));
+    const now = Y.encodeStateAsUpdateV2(ydoc, Y.encodeStateVector(target));
+    missing = hasStructs(now) ? now : null;
+    if (missing) checkTimer = setTimeout(check, checkDelay());
+  };
+  ydoc.on('updateV2', (_u: Uint8Array, origin: unknown) => {
+    // Our client ID as the origin: from the chat, realtime, or the draft.
+    // Not during the startup replay: that is all from the chat.
+    if (origin === ydoc.clientID && live && checkTimer === undefined) {
+      checkTimer = setTimeout(check, checkDelay());
+    }
+  });
 
   // ponytail: snapshots the full doc state as base64 on each save — fine for
   // markdown-sized docs. Switch to an incremental update log only if docs grow

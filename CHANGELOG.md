@@ -85,6 +85,10 @@ All notable changes to MD-Docs are documented here. This project adheres to
   with a longer run of backticks, and padded with spaces where the text starts
   or ends with one, so it shows as one code span. Toggling it again removes
   that fence.
+- An edit built on someone else's edit whose send to the chat was lost no
+  longer stays invisible to other devices until someone reopens the app. A
+  device that holds the lost edit passes it on quietly, without claiming it,
+  once it has been missing from the chat for half a minute or so (#39).
 - The history panel opens faster and holds far less memory on a long-edited
   document. It rebuilt every version from the first edit each time it opened,
   and again for each edit arriving while open, keeping every version's full
