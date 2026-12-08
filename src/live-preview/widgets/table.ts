@@ -12,8 +12,6 @@ export interface Segment {
 }
 
 export interface TableSpec {
-  /** Where the table starts, so a tap can put the caret in its source. */
-  from: number;
   /** Header cells, then one array of cells per body row. */
   header: Segment[][];
   rows: Segment[][][];
@@ -60,8 +58,14 @@ export class TableWidget extends WidgetType {
     // which has its own job.
     wrap.addEventListener('mousedown', (event) => {
       if ((event.target as Element | null)?.closest('a')) return;
+      // Nor on the scrollbar of a table too wide for the screen: that scrolls
+      // it, as on a wide formula (math.ts).
+      const scrollbar = wrap.scrollWidth > wrap.clientWidth && event.offsetY >= wrap.clientHeight;
+      if (event.target === wrap && scrollbar) return;
       event.preventDefault();
-      view.dispatch({ selection: { anchor: this.spec.from } });
+      // Asked of the DOM, as math.ts does, not remembered: text typed above
+      // moves the table, and this element outlives the widget that built it.
+      view.dispatch({ selection: { anchor: view.posAtDOM(wrap) } });
     });
 
     const table = wrap.appendChild(document.createElement('table'));
@@ -77,6 +81,15 @@ export class TableWidget extends WidgetType {
     return wrap;
   }
 
+  // A changed table keeps its wrapper, and with it how far a reader had
+  // scrolled it sideways when a peer typed in it.
+  override updateDOM(dom: HTMLElement, view: EditorView): boolean {
+    if (this.spec.dir) dom.setAttribute('dir', this.spec.dir);
+    else dom.removeAttribute('dir');
+    dom.replaceChildren(...this.toDOM(view).childNodes);
+    return true;
+  }
+
   private row(
     view: EditorView, budget: { left: number }, cells: Segment[][], align: TableSpec['align'], tag: 'th' | 'td',
   ): HTMLElement {
@@ -85,11 +98,22 @@ export class TableWidget extends WidgetType {
       const cell = tr.appendChild(document.createElement(tag));
       // Logical, so a right-to-left table's "start" is its right-hand edge.
       if (align[column]) cell.style.textAlign = align[column]!;
+      // A short cell is never broken; a longer one wraps, down to the width
+      // the stylesheet keeps for it, which twenty letters about fill, or ten
+      // of a script set twice as wide. Math does not count: its source says
+      // nothing of its width.
+      const length = segments.reduce(
+        (sum, segment) => sum + (segment.math ? 0 : segment.text.replace(WIDE, 'xx').length), 0);
+      if (length > 20) cell.className = 'md-table-prose';
       for (const segment of segments) cell.append(node(segment, view, budget));
     });
     return tr;
   }
 }
+
+// Characters set a full em wide, about two Latin letters: Chinese, Japanese
+// and Korean, and their full-width punctuation and forms.
+const WIDE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uff60]/gu;
 
 function node(segment: Segment, view: EditorView, budget: { left: number }): Node {
   if (segment.math && mathCost(segment.math.tex) <= budget.left) {

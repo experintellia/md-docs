@@ -689,7 +689,6 @@ export function buildTables(state: EditorState): DecorationSet {
       ranges.push(
         Decoration.replace({
           widget: new TableWidget({
-            from: node.from,
             header,
             rows: sized,
             align,

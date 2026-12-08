@@ -18,6 +18,11 @@ All notable changes to MD-Docs are documented here. This project adheres to
   screens.
 
 ### Changed
+- A table too wide for the screen scrolls sideways instead of being squeezed
+  to fit, where its words used to break mid-word into columns a few letters
+  wide. A short cell stays on one line; a long one wraps, in a column that
+  keeps a readable width. The table stays where it was scrolled to while
+  someone else types in it.
 - The editor keeps a 10px gutter at the window's sides, so no box, bar or line
   touches the edge.
 - Bold, italic and strikethrough (buttons and shortcuts) follow the text that
@@ -43,6 +48,9 @@ All notable changes to MD-Docs are documented here. This project adheres to
 - In read mode the browser's own undo (Ctrl/Cmd+Z, the Edit menu, shaking an
   iPhone) undid this session's edits and sent the change to everyone. It now
   does nothing, like every other edit while reading.
+- A tap on a table opens its source wherever the table has moved to. After
+  text was typed above it, the cursor went to where the table used to start
+  and the table stayed closed.
 
 ## [0.5.0] - 2026-10-31
 
