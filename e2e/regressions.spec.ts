@@ -214,6 +214,31 @@ test('a document waits for the stored updates, with a progress bar after 4 s', a
   await expect(loading).toBeHidden();
 });
 
+test('the stored updates replay before the editor is created', async ({ page, context }) => {
+  // Replayed into a live editor, every stored batch was a full editor update:
+  // over a minute to open a long-edited document on a phone. This messenger
+  // hands the log over after setUpdateListener returns, as real ones do, and
+  // notes whether an editor was there to receive any of it.
+  await serveMockWebxdc(context, `{
+    const deliver = window.webxdc.setUpdateListener;
+    window.webxdc.setUpdateListener = (cb, serial) => new Promise((resolve) => setTimeout(() => resolve(deliver((u) => {
+      if (document.querySelector('.cm-editor')) window.boundDuringReplay = true;
+      cb(u);
+    }, serial)), 50));
+  }`);
+  await open(page);
+  await write(page, 'first');
+  await page.reload(); // closing flushes the edit to the chat
+  await write(page, ' second');
+  await page.reload();
+  await expect(editor(page)).toContainText('first second');
+  expect(await page.evaluate(() => 'boundDuringReplay' in window)).toBe(false);
+  // Still bound to the document: an edit goes on from what was replayed.
+  await write(page, ' third');
+  await page.reload();
+  await expect(editor(page)).toContainText('first second third');
+});
+
 test('a replay that never settles shows the page after 10 s', async ({ page, context }) => {
   // The wait for the replay is capped. This messenger delivers the log but
   // never settles its promise.

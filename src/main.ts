@@ -20,7 +20,7 @@ const LOADING_BAR_DELAY_MS = 4000;
  * otherwise fill in piece by piece. Past LOADING_BAR_DELAY_MS a progress bar
  * says it is still working.
  */
-function holdUntilReplayed(replayed: Promise<void>): void {
+function holdUntilReplayed(replayed: Promise<unknown>): void {
   document.body.classList.add('replaying');
   const bar = document.getElementById('loading');
   const timer = setTimeout(() => {
@@ -32,8 +32,12 @@ function holdUntilReplayed(replayed: Promise<void>): void {
     document.body.classList.remove('replaying');
   };
   // collab.replayed settles within 10 s and never rejects, so the page cannot
-  // stay hidden for good.
-  replayed.then(done);
+  // stay hidden for good. What runs after it may throw: the page shows anyway,
+  // and the error is logged, as it was when the editor was built synchronously.
+  replayed.then(done, (err: unknown) => {
+    done();
+    console.error('main: could not start the editor', err);
+  });
 }
 
 function main(): void {
@@ -69,25 +73,34 @@ function main(): void {
     );
   }
 
-  // Seed the editor with ytext's *current* content: by now the provider has
-  // already replayed any stored peer updates into ytext, and yCollab does NOT
-  // push pre-existing ytext into the editor — it assumes the initial doc
-  // already matches. Passing '' on a second device left CM empty while ytext
-  // held the document, so the next incremental delta applied at an
-  // out-of-range position ("Invalid change range 90 to 90 in doc of length 0").
+  // The editor is created once the stored updates have replayed, and seeded
+  // with ytext's content as of then: yCollab does NOT push pre-existing ytext
+  // into the editor — it assumes the initial doc already matches. Passing '' on
+  // a second device left CM empty while ytext held the document, so the next
+  // incremental delta applied at an out-of-range position ("Invalid change
+  // range 90 to 90 in doc of length 0").
+  //
+  // Not before the replay: a messenger delivers the stored updates after
+  // setUpdateListener returns, and with the editor bound each batch became a
+  // full editor update, the live preview's whole-document rebuilds and a
+  // layout included. A document with 2000 batches took over a minute to open
+  // on a phone-speed CPU, against under 3 s applied to the Y.Doc alone. The
+  // page is hidden until the replay is done either way, so nothing shows later.
   // The ghost text is a native CM6 placeholder, shown only while empty.
-  const view = createEditor(
-    editorEl,
-    collab ? collab.ytext.toString() : '',
-    [placeholder('# Start writing…')],
-    collab,
-  );
-  if (toolbarEl) mountToolbar(toolbarEl, view, collab);
-  if (collab) holdUntilReplayed(collab.replayed);
-
-  // Live typing + remote cursors over the ephemeral realtime channel (no-op in
-  // messengers that don't implement it yet — persistent sync still works).
-  if (collab) connectRealtime(collab.ydoc, collab.awareness);
+  const mount = (): void => {
+    const view = createEditor(
+      editorEl,
+      collab ? collab.ytext.toString() : '',
+      [placeholder('# Start writing…')],
+      collab,
+    );
+    if (toolbarEl) mountToolbar(toolbarEl, view, collab);
+    // Live typing + remote cursors over the ephemeral realtime channel (no-op in
+    // messengers that don't implement it yet — persistent sync still works).
+    if (collab) connectRealtime(collab.ydoc, collab.awareness);
+  };
+  if (collab) holdUntilReplayed(collab.replayed.then(mount));
+  else mount();
 
   if (statusEl && collab) {
     collab.provider.on('sync', ({ hasQueued }) => {
