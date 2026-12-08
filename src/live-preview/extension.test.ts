@@ -13,7 +13,7 @@ const { markdown, markdownLanguage } = await import('@codemirror/lang-markdown')
 const { ensureSyntaxTree } = await import('@codemirror/language');
 const { tableField } = await import('./decorations.ts');
 const { mathBlock } = await import('./math.ts');
-const { render, MAX_TEX, typeset: typesetMath } = await import('./widgets/math.ts');
+const { render, renderCached, forgetTypeset, MAX_TEX, typeset: typesetMath } = await import('./widgets/math.ts');
 const katex = (await import('katex')).default;
 after(() => GlobalRegistrator.unregister());
 
@@ -291,6 +291,7 @@ async function katexLoaded(): Promise<void> {
 async function texTypeset(run: () => void): Promise<number> {
   await katexLoaded();
   const real = katex.render;
+  forgetTypeset(); // what counts is what a first view typesets
   let chars = 0;
   katex.render = (tex: string) => { chars += tex.length; };
   try {
@@ -391,4 +392,50 @@ test('a task checkbox ticks once per press, and keeps keyboard focus', () => {
   } finally {
     view.destroy();
   }
+});
+
+test('a formula is typeset once, and copied when it scrolls back into view', () => {
+  // CodeMirror rebuilds a widget's DOM each time it re-enters the viewport;
+  // typesetting it again each time was most of the cost of scrolling math.
+  let calls = 0;
+  const counting = { ...katex, render: (...args: Parameters<typeof katex.render>) => { calls++; katex.render(...args); } } as typeof katex;
+  const tex = `\\frac{a}{b_{${Date.now()}}}`; // not typeset by an earlier test
+  const first = document.createElement('div');
+  const second = document.createElement('div');
+  renderCached(counting, first, tex);
+  renderCached(counting, second, tex);
+  assert.equal(calls, 1, 'typeset once');
+  assert.ok(second.querySelector('.katex'), 'the copy is typeset');
+  assert.equal(second.innerHTML, first.innerHTML, 'and the same as the original');
+  assert.notEqual(second.firstChild, first.firstChild, 'a copy, not the same nodes');
+  renderCached(counting, document.createElement('span'), tex, false);
+  assert.equal(calls, 2, 'inline and display are typeset apart');
+  // An error is kept too, title included.
+  const long = 'x'.repeat(MAX_TEX + 1);
+  const a = document.createElement('div');
+  const b = document.createElement('div');
+  renderCached(counting, a, long);
+  renderCached(counting, b, long);
+  assert.equal(b.title, a.title);
+  assert.match(b.title, /Too long/);
+});
+
+test('the formula cache is bounded by size, not only by count', () => {
+  // TeX comes from other chat members, and a long formula typesets to MBs of
+  // DOM: kept by count alone, 500 of them could hold gigabytes.
+  forgetTypeset();
+  let calls = 0;
+  const counting = { ...katex, render: (...args: Parameters<typeof katex.render>) => { calls++; katex.render(...args); } } as typeof katex;
+  const big = `${'x^2+'.repeat(400)}x`; // 1,601 characters
+  renderCached(counting, document.createElement('div'), big);
+  renderCached(counting, document.createElement('div'), big);
+  assert.equal(calls, 2, 'a long formula is not kept');
+  // Many short ones, more TeX than the cache holds: the first falls out.
+  calls = 0;
+  const many = Array.from({ length: 200 }, (_, i) => `${'a+'.repeat(100)}${i}`);
+  for (const tex of many) renderCached(counting, document.createElement('span'), tex);
+  renderCached(counting, document.createElement('span'), many[199]);
+  assert.equal(calls, 200, 'the latest is kept');
+  renderCached(counting, document.createElement('span'), many[0]);
+  assert.equal(calls, 201, 'the oldest is gone');
 });

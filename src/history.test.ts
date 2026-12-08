@@ -354,3 +354,47 @@ test('commonEnds finds the same ends a character-by-character scan does', async 
   assert.deepEqual(commonEnds('', ''), { p: 0, s: 0 });
   assert.deepEqual(commonEnds('x'.repeat(1000), 'x'.repeat(1000)), { p: 1000, s: 0 });
 });
+
+test('a silent update reaches onSilent, stays out of the timeline, and carries no edit info', () => {
+  let listener: ((u: { payload: Record<string, unknown> }) => void) | undefined;
+  const sent: Array<Record<string, unknown>> = [];
+  const real = {
+    selfName: 'Alice',
+    setUpdateListener: (cb: (u: { payload: Record<string, unknown> }) => void) => {
+      listener = cb;
+      return Promise.resolve();
+    },
+    sendUpdate: (u: Record<string, unknown>) => { sent.push(u); },
+  } as unknown as typeof window.webxdc;
+  const history = setupHistory(real);
+  history.webxdc.setUpdateListener(() => {});
+  const heard: Array<Record<string, unknown>> = [];
+  history.onSilent((p) => heard.push(p));
+
+  const readMode = { addr: 'alice@example.com', on: true };
+  history.sendSilent({ readMode });
+  assert.deepEqual(sent, [{ payload: { readMode } }], 'no info, summary, or timeline stamp');
+
+  listener!({ payload: { readMode } });
+  assert.deepEqual(heard, [{ readMode }]);
+  assert.deepEqual(history.versions(), [], 'not a version');
+});
+
+test('silent updates replayed before onSilent is registered still reach it', () => {
+  // The provider registers first and a messenger may replay synchronously
+  // inside that call, before read mode has subscribed.
+  const real = {
+    selfName: 'Alice',
+    setUpdateListener: (cb: (u: { payload: Record<string, unknown> }) => void) => {
+      cb({ payload: { readMode: { n: 1 } } });
+      cb({ payload: { readMode: { n: 2 } } });
+      return Promise.resolve();
+    },
+    sendUpdate: () => {},
+  } as unknown as typeof window.webxdc;
+  const history = setupHistory(real);
+  history.webxdc.setUpdateListener(() => {});
+  const heard: Array<Record<string, unknown>> = [];
+  history.onSilent((p) => heard.push(p));
+  assert.deepEqual(heard, [{ readMode: { n: 1 } }, { readMode: { n: 2 } }], 'in the order received');
+});
