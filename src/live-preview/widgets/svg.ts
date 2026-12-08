@@ -73,15 +73,36 @@ export function sanitizeSvg(source: string): string | null {
     : null;
 }
 
-// How many elements may be drawn once every `<use>` is expanded. A few KB of
-// `<use>`s of `<use>`s draw 10^6 shapes and hang every member's renderer
-// (the block is in the shared note); a real drawing stays far below this.
+// How many elements may be drawn once every reference is expanded. A few KB
+// of `<use>`s of `<use>`s, or a marker on a path of thousands of vertices,
+// draw 10^6 shapes and hang every member's renderer (the block is in the
+// shared note). A drawing with more than this many elements stays source too.
 const MAX_DRAWN = 10_000;
 
+// Every `url(#id)` in an attribute (fill, marker-end, mask, a style's
+// `marker: …`): the ids it draws a copy of.
+const URL_REF = /url\(\s*['"]?\s*#([^'")\s]+)/g;
+
+// How many times a marker on `el` is drawn, at most: once per vertex. Every
+// coordinate pair counts as one, which overcounts arcs and curves, on the
+// safe side.
+function vertices(el: Element): number {
+  const nums = (v: string | null): number => (v?.match(/-?[\d.]+(e-?\d+)?/gi) ?? []).length;
+  switch (el.localName) {
+    case 'path': return Math.max(1, Math.ceil(nums(el.getAttribute('d')) / 2));
+    case 'polyline':
+    case 'polygon': return Math.max(1, Math.ceil(nums(el.getAttribute('points')) / 2));
+    case 'line': return 2;
+    default: return 1;
+  }
+}
+
 /**
- * The number of elements `root` draws, each `<use>` counted as a copy of what
- * it points at; Infinity for a `<use>` cycle. Counting stops once past
- * MAX_DRAWN, so a bomb costs no more than a drawing at the limit.
+ * The number of elements `root` draws, each reference counted as the copies
+ * it draws: a `<use>` one copy of what it points at, a `url(#id)` one copy of
+ * the pattern, mask or gradient, and one per vertex of a marker. Infinity for
+ * a reference cycle. Counting stops once past MAX_DRAWN, so a bomb costs no
+ * more than a drawing at the limit.
  */
 function drawnCount(root: Element): number {
   const byId = new Map<string, Element>();
@@ -100,6 +121,13 @@ function drawnCount(root: Element): number {
       const href = el.getAttribute('href') ?? el.getAttributeNS(XLINK_NS, 'href');
       const target = href?.trim().startsWith('#') ? byId.get(href.trim().slice(1)) : undefined;
       if (target) n += count(target);
+    }
+    for (const attr of el.attributes) {
+      for (const [, id] of attr.value.matchAll(URL_REF)) {
+        if (n > MAX_DRAWN) break;
+        const target = byId.get(id);
+        if (target) n += count(target) * (target.localName === 'marker' ? vertices(el) : 1);
+      }
     }
     for (const child of el.children) {
       if (n > MAX_DRAWN) break;

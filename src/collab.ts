@@ -250,11 +250,23 @@ export function createCollab(onDraftSave?: (ok: boolean) => void): Collab {
   // markdown-sized docs. Switch to an incremental update log only if docs grow
   // large enough to stall the synchronous write (cf. commit 2f71303).
   const saveDraft = () => {
-    // Never clobber a draft that hasn't been restored yet — its unsent tail
-    // would be lost if the app backgrounds during the replay window.
-    if (!restored) return;
+    let state: Uint8Array;
+    if (restored) state = Y.encodeStateAsUpdateV2(ydoc);
+    else {
+      // The draft isn't restored yet: the replay is still running, possibly
+      // long after the editor showed. Saving the document alone would clobber
+      // the draft's unsent tail, and not saving would lose what is typed
+      // meanwhile, so save both, merged. Our ID is listed first, so the next
+      // start sends our part as ours.
+      try {
+        state = Y.mergeUpdatesV2([toUint8Array(saved!), Y.encodeStateAsUpdateV2(ydoc)]);
+        localStorage.setItem(OWN_KEY, JSON.stringify([...(own ?? []), ydoc.clientID]));
+      } catch {
+        return; // A draft that doesn't decode is dropped on restore anyway.
+      }
+    }
     try {
-      localStorage.setItem(DRAFT_KEY, fromUint8Array(Y.encodeStateAsUpdateV2(ydoc)));
+      localStorage.setItem(DRAFT_KEY, fromUint8Array(state));
       onDraftSave?.(true);
     } catch (err) {
       // Quota exhausted, or storage blocked entirely. This runs from a

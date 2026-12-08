@@ -34,3 +34,29 @@ test('a <use> cycle is refused, not followed forever', () => {
 test('a <use> of a missing id is harmless and kept', () => {
   assert.ok(sanitizeSvg('<svg><use href="#nope"/></svg>')?.includes('<use'));
 });
+
+test('a marker drawn at thousands of vertices counts once per vertex', () => {
+  // A marker's contents are drawn at every vertex of every path that uses it:
+  // 3,000 vertices of a 100-shape marker is 300,000 shapes, in a few KB.
+  const shapes = '<rect width="1" height="1"/>'.repeat(100);
+  const d = `M0 0${' 1 1'.repeat(3000)}`;
+  assert.equal(
+    sanitizeSvg(`<svg><defs><marker id="m">${shapes}</marker></defs><path d="${d}" marker-mid="url(#m)"/></svg>`),
+    null,
+  );
+});
+
+test('arrowheads on a few lines are kept', () => {
+  const svg = sanitizeSvg(
+    '<svg><defs><marker id="arrow"><path d="M0 0 L10 5 L0 10 z"/></marker></defs>'
+    + '<line x1="0" y1="0" x2="50" y2="50" marker-end="url(#arrow)"/>'
+    + '<path d="M0 0 L10 10 L20 0" style="marker-end: url(#arrow)"/></svg>',
+  );
+  assert.ok(svg?.includes('marker'), `kept: ${svg}`);
+});
+
+test('a <use> inside a gradient, mask or pattern reference counts its copies too', () => {
+  const big = '<rect width="1" height="1"/>'.repeat(100);
+  const users = '<rect width="1" height="1" fill="url(#p)"/>'.repeat(200);
+  assert.equal(sanitizeSvg(`<svg><defs><pattern id="p">${big}</pattern></defs>${users}</svg>`), null);
+});

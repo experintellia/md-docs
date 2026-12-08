@@ -97,7 +97,8 @@ export function connectRealtime(ydoc: Y.Doc, awareness: Awareness): void {
 // A colour as CSS writes one, and nothing else: no `;`, `:` or letters past a
 // function name, which is what would turn a value into more declarations.
 const COLOR = /^(#[0-9a-f]{3,8}|(rgb|hsl)a?\([\d.%\s,/+-]*\))$/i;
-const isInt = (v: unknown): boolean => Number.isInteger(v);
+// Yjs throws on a negative clock or client when it resolves a position.
+const isInt = (v: unknown): boolean => Number.isSafeInteger(v) && (v as number) >= 0;
 // An ID of a Yjs item as JSON: absent, or a {client, clock} pair of integers.
 const isId = (v: unknown): boolean =>
   v == null || (typeof v === 'object' && isInt((v as { client?: unknown }).client) && isInt((v as { clock?: unknown }).clock));
@@ -106,8 +107,10 @@ const isRelPos = (v: unknown): boolean => {
   if (typeof v !== 'object' || v === null) return false;
   const p = v as Record<string, unknown>;
   return isId(p.type) && isId(p.item)
-    && (p.tname == null || typeof p.tname === 'string')
-    && (p.assoc == null || isInt(p.assoc));
+    // The only type a cursor points into; any other name makes Yjs create a
+    // root type for it, one more per name a peer sends.
+    && (p.tname == null || p.tname === 'codemirror')
+    && (p.assoc == null || Number.isSafeInteger(p.assoc)); // -1 is legitimate
 };
 
 /**

@@ -87,9 +87,11 @@ All notable changes to MD-Docs are documented here. This project adheres to
 - A tap on a table opens its source wherever the table has moved to. After
   text was typed above it, the cursor went to where the table used to start
   and the table stayed closed.
-- A raw `<svg>` whose nested `<use>` would draw more than 10,000 shapes stays
-  source. A few KB of them froze every member's app whenever the block came
-  into view.
+- A raw `<svg>` that would draw more than 10,000 elements stays source,
+  counting each `<use>`, pattern or mask reference as a copy and a marker once
+  per vertex it is drawn at. A few KB of nested `<use>`, or a marker on a long
+  path, froze every member's app whenever the block came into view. A very
+  large plain drawing (over 10,000 elements) now stays source too.
 - A peer's cursor colour must be a plain CSS colour, and its cursor and name
   well-formed. A modified client could inject CSS through the colour and
   cover the whole app, or crash the display of everyone's cursors.
@@ -102,6 +104,8 @@ All notable changes to MD-Docs are documented here. This project adheres to
   chat already had go out again, some under your name with a notification.
 - An undo right after reopening no longer deletes the unsent edits recovered
   from the device, for everyone.
+- What is typed while a slow startup replay is still running is saved on the
+  device too, together with the unsent edits still waiting to be recovered.
 
 ## [0.5.0] - 2026-10-31
 

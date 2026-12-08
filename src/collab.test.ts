@@ -492,3 +492,42 @@ test('recovered unsent work is not undone by the first undo', async () => {
   assert.equal(rebuilt(log, sent), 'synced UNSENT WORK');
   localStorage.removeItem(DRAFT_KEY);
 });
+
+test('typing while a slow replay finishes is saved to the device with the old draft', async () => {
+  // The editor shows after 10 s, but the draft is restored only once the
+  // replay ends. A save in between kept nothing, so what was typed then was
+  // lost if the phone suspended the app; it may not overwrite the old draft's
+  // unsent work either.
+  const prev = new Y.Doc();
+  prev.getText(KEY).insert(0, 'old unsent');
+  localStorage.setItem(DRAFT_KEY, snapshot(prev));
+  localStorage.setItem(OWN_KEY, JSON.stringify([prev.clientID]));
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  try {
+    (window as unknown as { webxdc: unknown }).webxdc = {
+      selfAddr: 'alice@example.com',
+      selfName: 'Alice',
+      sendUpdate: () => {},
+      setUpdateListener: () => new Promise<void>(() => {}), // still replaying
+    };
+    const collab = createCollab();
+    for (let t = 0; t < 12; t++) {
+      mock.timers.tick(1000);
+      await Promise.resolve();
+    }
+    collab.ytext.insert(0, 'typed ');
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    window.dispatchEvent(new Event('visibilitychange'));
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+
+    const saved = new Y.Doc();
+    Y.applyUpdateV2(saved, toUint8Array(localStorage.getItem(DRAFT_KEY)!));
+    const text = saved.getText(KEY).toString();
+    assert.ok(text.includes('typed '), `the new typing is saved: ${text}`);
+    assert.ok(text.includes('old unsent'), `and the old draft kept: ${text}`);
+    assert.ok((ownIds() as number[]).includes(collab.ydoc.clientID), 'and listed as ours');
+  } finally {
+    mock.timers.reset();
+    localStorage.removeItem(DRAFT_KEY);
+  }
+});

@@ -234,3 +234,17 @@ test('a malformed peer cursor or name is dropped, so it cannot crash the cursor 
   assert.equal(state.cursor, undefined);
   assert.deepEqual(state.user, { color: 'hsl(1 70% 50%)' });
 });
+
+test('a peer cursor with a negative clock or a foreign type name is dropped', () => {
+  // Y.createAbsolutePositionFromRelativePosition throws on a negative clock,
+  // and an unknown type name makes Yjs create a root type for it.
+  for (const anchor of [
+    { type: null, tname: 'codemirror', item: { client: 1, clock: -5 }, assoc: 0 },
+    { type: { client: 1, clock: -2 }, tname: null, item: null, assoc: 0 },
+    { type: null, tname: 'somethingelse', item: null, assoc: 0 },
+  ]) {
+    const { awareness, fire } = setup();
+    fire(peerFrame({ cursor: { anchor, head: anchor } }));
+    assert.equal(onlyPeer(awareness).cursor, undefined, JSON.stringify(anchor));
+  }
+});
