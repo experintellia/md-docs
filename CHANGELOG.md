@@ -58,6 +58,12 @@ All notable changes to MD-Docs are documented here. This project adheres to
   progress bar shows; after 10 seconds the document appears regardless.
 
 ### Fixed
+- The history panel opens faster and holds far less memory on a long-edited
+  document. It rebuilt every version from the first edit each time it opened,
+  and again for each edit arriving while open, keeping every version's full
+  text: 230 MB for a 232 KB document with 2000 saved batches. Versions are now
+  built once, as edits arrive, and kept as differences (12 MB); reopening the
+  panel there went from 12 s to under 1 s on a phone-speed CPU.
 - Clicking a link no longer closes the app on Delta Chat Desktop. y-webxdc
   answered the `beforeunload` that Desktop fires for its "Open link?" dialog
   by closing the window itself; that listener is no longer registered, and
