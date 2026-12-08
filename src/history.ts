@@ -61,12 +61,23 @@ export interface History {
   resend(serializedYjsUpdate: string, document: string): void;
   onChange(cb: () => void): void;
   /**
+   * A status update that edits no document: no info line, no summary, nothing in
+   * the timeline. For state that belongs to a person rather than the text (read
+   * mode). Peers get it through onSilent, replays included; a listener that
+   * registers late is first handed the ones already seen.
+   */
+  sendSilent(payload: SilentPayload): void;
+  onSilent(cb: (payload: SilentPayload) => void): void;
+  /**
    * Resolves once the channel's startup replay has been delivered (webxdc's
    * setUpdateListener promise, which y-webxdc discards). Resolves immediately
    * on clients whose setUpdateListener returns void.
    */
   replayed(): Promise<void>;
 }
+
+/** A silent update's payload: the fields are the caller's own. */
+type SilentPayload = { [key: string]: unknown };
 
 interface Record {
   t: number;
@@ -102,8 +113,10 @@ interface HistPayload {
  * log on every launch. One such batch kills the app on open, every time, on
  * every peer's device — a permanently unusable document, with no way back from
  * inside the app. So instead of validating: write down the batch we are about
- * to apply, and if that note is still there on the next launch, that batch is
- * what killed us. Quarantine it and never hand it to the decoder again.
+ * to apply, and if that note is still there on the next launch, the process
+ * died decoding that batch. If it did on two launches in a row, that batch is
+ * what kills us (not a swipe or an out-of-memory kill that happened to land
+ * there). Quarantine it and never hand it to the decoder again.
  *
  * The real fix belongs upstream (yjs bounding the count, or y-webxdc guarding
  * the apply); this keeps one bad batch from being fatal in the meantime.
@@ -127,26 +140,40 @@ const POISON_KEY = 'md-docs-poison-batches';
 interface PoisonState {
   /** the batch currently being decoded — set before, cleared after */
   pending: string | null;
-  /** batches a previous run died on */
+  /** batches a previous run died on, as many launches in a row as STRIKES */
   bad: string[];
+  /** batches the previous launches died on, and how many in a row */
+  strikes: { [id: string]: number };
 }
+
+// Launches in a row a batch must have died on before it is quarantined. One is
+// not proof: the app swiped away, or killed by the OS for memory, mid-replay
+// leaves the same note, and a quarantined good batch is lost on this device
+// for good, with every later batch of its author that builds on it. A real
+// poison batch kills every launch, so this costs it one more crash.
+const STRIKES = 2;
 
 function readPoison(): PoisonState {
   try {
     const raw = JSON.parse(localStorage.getItem(POISON_KEY) ?? '{}') as {
       pending?: unknown;
       bad?: unknown;
+      strikes?: unknown;
     };
     return {
       pending: typeof raw?.pending === 'string' ? raw.pending : null,
       bad: Array.isArray(raw?.bad)
         ? raw.bad.filter((x: unknown): x is string => typeof x === 'string')
         : [],
+      strikes: Object.fromEntries(
+        Object.entries(typeof raw?.strikes === 'object' && raw.strikes !== null ? raw.strikes : {} as object)
+          .filter((e): e is [string, number] => typeof e[1] === 'number'),
+      ),
     };
   } catch {
     // No storage (webview private mode), or a corrupt note: the guard degrades
     // to off rather than taking startup down with it.
-    return { pending: null, bad: [] };
+    return { pending: null, bad: [], strikes: {} };
   }
 }
 
@@ -176,6 +203,12 @@ export function setupHistory(real: typeof window.webxdc): History {
   // version is always exact. Good enough for a timeline; revisit only if it bites.
   const records: Record[] = [];
   const listeners: Array<() => void> = [];
+  const silentListeners: Array<(payload: SilentPayload) => void> = [];
+  // Every silent update so far, for a listener that registers after the replay
+  // began: the provider calls setUpdateListener before anyone can call
+  // onSilent, and a messenger may replay inside that call.
+  // ponytail: kept for the session; they are a few bytes each, one per toggle.
+  const silentSeen: SilentPayload[] = [];
   const emit = (): void => {
     for (const cb of listeners) {
       try {
@@ -190,10 +223,16 @@ export function setupHistory(real: typeof window.webxdc): History {
 
   const author = real.selfName || 'unknown';
   // A note left behind by the previous run means we never reached the line that
-  // clears it: that batch killed the process mid-decode. Quarantine it.
+  // clears it: the process died while that batch was decoding. Once that has
+  // happened STRIKES launches in a row, the batch is what kills us: quarantine it.
   const poison = readPoison();
   if (poison.pending !== null) {
-    if (!poison.bad.includes(poison.pending)) poison.bad.push(poison.pending);
+    const id = poison.pending;
+    poison.strikes[id] = (poison.strikes[id] ?? 0) + 1;
+    if (poison.strikes[id] >= STRIKES) {
+      if (!poison.bad.includes(id)) poison.bad.push(id);
+      delete poison.strikes[id];
+    }
     poison.pending = null;
     writePoison(poison);
   }
@@ -231,6 +270,10 @@ export function setupHistory(real: typeof window.webxdc): History {
   Object.defineProperty(webxdc, 'setUpdateListener', {
     configurable: true,
     value: (cb: (u: { payload: HistPayload }) => void, serial?: number) => {
+      // Each batch is applied as its own Yjs transaction. Applying the startup
+      // backlog in one, and skipping the guard note for batches that decoded
+      // safely before, were measured and parked: see issue #86 (and #85 for
+      // starting from a snapshot instead).
       const wrapped = (u: { payload: HistPayload }): void => {
         const p = u.payload;
         const blob = typeof p?.serializedYjsUpdate === 'string' ? p.serializedYjsUpdate : null;
@@ -242,6 +285,18 @@ export function setupHistory(real: typeof window.webxdc): History {
           if (poison.bad.includes(id)) return;
           poison.pending = id;
           writePoison(poison);
+        }
+        // Not a document batch: hand it to the silent listeners. Not recorded —
+        // it is not part of the timeline.
+        if (blob === null && p && typeof p === 'object') {
+          silentSeen.push(p as SilentPayload);
+          for (const silent of silentListeners) {
+            try {
+              silent(p as SilentPayload);
+            } catch (err) {
+              console.error('history: a silent-update listener failed', err);
+            }
+          }
         }
         // The provider first: history is bookkeeping, and a throw from one of
         // our onChange listeners must not stop the document itself from syncing.
@@ -260,8 +315,10 @@ export function setupHistory(real: typeof window.webxdc): History {
         }
         if (blob !== null) {
           // Cleared on both paths: only an abort, which never unwinds, can
-          // leave the note behind.
+          // leave the note behind. A batch that got through was not what
+          // killed an earlier launch, so its strike goes too.
           poison.pending = null;
+          delete poison.strikes[id!];
           writePoison(poison);
           records.push({
             t: typeof p.t === 'number' ? p.t : Date.now(),
@@ -355,6 +412,15 @@ export function setupHistory(real: typeof window.webxdc): History {
       (real.sendUpdate as typeof real.sendUpdate)({ payload, document } as never, '');
     },
     onChange: (cb) => { listeners.push(cb); },
+    // Straight to the real sendUpdate, like resend: no t/author stamp, which
+    // would make the update look like a batch of the timeline.
+    sendSilent: (payload) => {
+      (real.sendUpdate as typeof real.sendUpdate)({ payload } as never, '');
+    },
+    onSilent: (cb) => {
+      for (const p of silentSeen) cb(p);
+      silentListeners.push(cb);
+    },
     replayed: () => replayed,
   };
 }

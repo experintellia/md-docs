@@ -63,11 +63,21 @@ All notable changes to MD-Docs are documented here. This project adheres to
   `* * *`) draw a rule as `---` does, the rule sits centred in its line, and
   while the cursor is on the line only the raw markers show, with no rule
   underneath.
+- Read mode is remembered per user and follows you to each of your devices: the
+  document opens in the mode you last chose, and a switch on one device reaches
+  your others a moment later. The choice is a status update of its own, not a
+  document edit, so it posts no notice to the chat and does not touch the
+  document's updates. Devices agree on the latest choice whatever order the
+  chat delivers updates in and whatever their clocks say, and a choice whose
+  send did not get out before the app closed goes out on the next open. (#58)
 - A document waits to appear until the chat's stored updates have loaded, so
   it does not fill in piece by piece. If that takes more than 4 seconds, a
   progress bar shows; after 10 seconds the document appears regardless.
 
 ### Fixed
+- Scrolling back over formulas no longer typesets them again: each formula's
+  output is kept and copied, which takes about a fifth off the work of
+  scrolling through a math-heavy note.
 - The history panel opens faster and holds far less memory on a long-edited
   document. It rebuilt every version from the first edit each time it opened,
   and again for each edit arriving while open, keeping every version's full
@@ -91,6 +101,25 @@ All notable changes to MD-Docs are documented here. This project adheres to
 - A tap on a table opens its source wherever the table has moved to. After
   text was typed above it, the cursor went to where the table used to start
   and the table stayed closed.
+- A raw `<svg>` that would draw more than 10,000 elements stays source,
+  counting each `<use>`, pattern or mask reference as a copy and a marker once
+  per vertex it is drawn at. A few KB of nested `<use>`, or a marker on a long
+  path, froze every member's app whenever the block came into view. A very
+  large plain drawing (over 10,000 elements) now stays source too.
+- A peer's cursor colour must be a plain CSS colour, and its cursor and name
+  well-formed. A modified client could inject CSS through the colour and
+  cover the whole app, or crash the display of everyone's cursors.
+- A batch is quarantined only after the app died decoding it on two launches
+  in a row. Being swiped away or killed for memory during the startup replay
+  could quarantine a good batch, leaving the document empty or stale on that
+  device for good.
+- The unsent edits recovered on startup are compared with the document only
+  once the replay has finished, not after 10 s. A slow replay made edits the
+  chat already had go out again, some under your name with a notification.
+- An undo right after reopening no longer deletes the unsent edits recovered
+  from the device, for everyone.
+- What is typed while a slow startup replay is still running is saved on the
+  device too, together with the unsent edits still waiting to be recovered.
 
 ## [0.5.0] - 2026-10-31
 

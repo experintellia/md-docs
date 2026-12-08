@@ -3,13 +3,20 @@ import { Awareness } from 'y-protocols/awareness';
 import WebxdcProvider from 'y-webxdc';
 import { fromUint8Array, toUint8Array } from 'js-base64';
 import { setupHistory, type History } from './history.ts';
+import { createReadModePref, type ReadModePref } from './read-mode.ts';
 
 // localStorage key for the synchronous crash/exit safety net (see below).
 const DRAFT_KEY = 'md-docs-draft';
+// The origin a recovered draft is applied with; see applyDraft.
+const DRAFT_ORIGIN = Symbol('draft');
+// How long the draft waits for a replay that never settles; see replayDone.
+const REPLAY_CAP = 60_000;
 // The Yjs client IDs this device has edited under while those edits may still
 // be missing from the chat. Every app start is a new ID; a restored draft's
 // unsent tail is ours only if it carries one of these.
 const OWN_KEY = 'md-docs-own-clients';
+// The last read-mode choice sent, until the log shows it (see read-mode.ts).
+const READ_MODE_UNSENT_KEY = 'md-docs-read-mode-unsent';
 
 /** The clients with edits in `update` that `doc` does not have yet. */
 function clientsAhead(update: Uint8Array, doc: Y.Doc): number[] {
@@ -38,6 +45,7 @@ export interface Collab {
   undoManager: Y.UndoManager;
   provider: WebxdcProvider;
   history: History;
+  readMode: ReadModePref;
   /** The startup replay, or 10 s if it never settles. Never rejects. */
   replayed: Promise<void>;
 }
@@ -114,9 +122,25 @@ export function createCollab(onDraftSave?: (ok: boolean) => void): Collab {
 
   // The channel's startup replay, or 10 s, whichever comes first; it never
   // rejects. A replay promise that rejects or never settles (spec violation)
-  // must not strand the draft or leave the page hidden.
+  // must not strand the draft, the read-mode choice, or the hidden page.
   const replayed = new Promise<void>((resolve) => {
     const timer = setTimeout(resolve, 10_000);
+    const done = (): void => {
+      clearTimeout(timer);
+      resolve();
+    };
+    history.replayed().then(done, done);
+  });
+
+  // When to compare the draft with the document: once the replay has really
+  // finished. A slow replay (a long log on a slow phone) is not over at 10 s,
+  // and compared with a half-replayed document, edits the chat already has
+  // look unsent and go out again: a duplicate batch for every peer, others'
+  // edits sent as ours, and a longer log for the next, slower replay. Only the
+  // page reveal is bounded by 10 s. The cap here is for a replay that never
+  // settles (spec violation), which would otherwise leave the crash net off.
+  const replayDone = new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, REPLAY_CAP);
     const done = (): void => {
       clearTimeout(timer);
       resolve();
@@ -191,7 +215,11 @@ export function createCollab(onDraftSave?: (ok: boolean) => void): Collab {
         // apart needs to know which of our sends landed; build that only if
         // the missing line is ever missed.
         if (stillUnsent.length > 0) {
-          Y.applyUpdateV2(ydoc, update);
+          // An origin the provider queues (anything but our client ID) and the
+          // undo manager does not track (it tracks null): the recovered work
+          // goes out as ours, but is no undo step, which one Ctrl+Z too many
+          // would have deleted for everyone.
+          Y.applyUpdateV2(ydoc, update, DRAFT_ORIGIN);
         } else {
           // Our client ID as the origin is what the provider and realtime.ts
           // read as "from the chat": neither queues nor re-broadcasts it.
@@ -219,20 +247,30 @@ export function createCollab(onDraftSave?: (ok: boolean) => void): Collab {
         markRestored(stillUnsent);
       }
     };
-    // Worst case on a client whose replay never settles: the old
-    // apply-before-replay behavior, 10s late.
-    replayed.then(applyDraft);
+    replayDone.then(applyDraft);
   }
 
   // ponytail: snapshots the full doc state as base64 on each save — fine for
   // markdown-sized docs. Switch to an incremental update log only if docs grow
   // large enough to stall the synchronous write (cf. commit 2f71303).
   const saveDraft = () => {
-    // Never clobber a draft that hasn't been restored yet — its unsent tail
-    // would be lost if the app backgrounds during the replay window.
-    if (!restored) return;
+    let state: Uint8Array;
+    if (restored) state = Y.encodeStateAsUpdateV2(ydoc);
+    else {
+      // The draft isn't restored yet: the replay is still running, possibly
+      // long after the editor showed. Saving the document alone would clobber
+      // the draft's unsent tail, and not saving would lose what is typed
+      // meanwhile, so save both, merged. Our ID is listed first, so the next
+      // start sends our part as ours.
+      try {
+        state = Y.mergeUpdatesV2([toUint8Array(saved!), Y.encodeStateAsUpdateV2(ydoc)]);
+        localStorage.setItem(OWN_KEY, JSON.stringify([...(own ?? []), ydoc.clientID]));
+      } catch {
+        return; // A draft that doesn't decode is dropped on restore anyway.
+      }
+    }
     try {
-      localStorage.setItem(DRAFT_KEY, fromUint8Array(Y.encodeStateAsUpdateV2(ydoc)));
+      localStorage.setItem(DRAFT_KEY, fromUint8Array(state));
       onDraftSave?.(true);
     } catch (err) {
       // Quota exhausted, or storage blocked entirely. This runs from a
@@ -265,7 +303,41 @@ export function createCollab(onDraftSave?: (ok: boolean) => void): Collab {
     saveTimer = setTimeout(saveDraft, 1000);
   });
 
-  return { ydoc, ytext, awareness, undoManager, provider, history, replayed };
+  // Read mode rides status updates, not the document (see read-mode.ts). A
+  // choice still in its debounce goes out when the page hides, or on desktop,
+  // which closes through beforeunload (y-webxdc holds the window open for its
+  // own flush there, which covers this send too).
+  const readMode = createReadModePref({
+    me: webxdc.selfAddr,
+    send: (payload) => history.sendSilent(payload),
+    onMessage: (cb) => history.onSilent(cb),
+    replayed,
+    unsent: {
+      load: () => {
+        try {
+          return JSON.parse(localStorage.getItem(READ_MODE_UNSENT_KEY) ?? 'null');
+        } catch {
+          return null; // unreadable or corrupt: nothing to resend
+        }
+      },
+      save: (payload) => {
+        try {
+          if (payload) localStorage.setItem(READ_MODE_UNSENT_KEY, JSON.stringify(payload));
+          else localStorage.removeItem(READ_MODE_UNSENT_KEY);
+        } catch {
+          // Blocked storage: the choice still goes out, just without the net.
+        }
+      },
+    },
+  });
+  window.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') readMode.flush();
+  });
+  window.addEventListener('beforeunload', () => readMode.flush());
+
+  return {
+    ydoc, ytext, awareness, undoManager, provider, history, readMode, replayed,
+  };
 }
 
 /**

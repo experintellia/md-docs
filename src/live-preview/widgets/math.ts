@@ -181,15 +181,65 @@ export class MathWidget extends WidgetType {
   }
 }
 
+// Typeset output by its TeX. CodeMirror drops a widget's DOM once it scrolls
+// out of the viewport and asks for it again when it comes back, so without
+// this every scroll through a page of formulas typeset them all again: 3.3 s
+// of blocking work per pass over a math-heavy note on a phone-speed CPU, the
+// second pass as slow as the first. A copy of a cached result is cheap.
+//
+// The output depends on the TeX and the mode alone: macros cannot be defined
+// (see DEFINERS), so one formula cannot change how another renders.
+//
+// Bounded by the TeX it holds, oldest out first: typeset DOM grows with the
+// TeX (a formula near MAX_TEX is over a MB of it), and the TeX comes from other
+// chat members. A long formula is not kept at all; ordinary ones are tens of
+// characters, so thousands fit.
+const CACHE_TEX = 30_000;
+const CACHE_ONE = 1_000;
+const cache = new Map<string, HTMLElement>();
+let cached = 0; // TeX characters held
+
+/** Empty the cache. For tests that count how much TeX gets typeset. */
+export function forgetTypeset(): void {
+  cache.clear();
+  cached = 0;
+}
+
+/** `render`, from the cache when this TeX was typeset before. */
+export function renderCached(k: Katex, el: HTMLElement, tex: string, displayMode = true): void {
+  // A one-character prefix of its own per mode: '$$' and '$' would make
+  // display `a` and inline `$a` the same key.
+  const key = `${displayMode ? 'D' : 'I'}${tex}`;
+  let done = cache.get(key);
+  if (done) {
+    cache.delete(key); // most recently used goes last
+    cache.set(key, done);
+  } else {
+    done = document.createElement('span');
+    render(k, done, tex, displayMode);
+    if (tex.length <= CACHE_ONE) {
+      cache.set(key, done);
+      cached += key.length;
+      for (const old of cache.keys()) {
+        if (cached <= CACHE_TEX) break;
+        cache.delete(old);
+        cached -= old.length;
+      }
+    }
+  }
+  el.replaceChildren(...[...done.childNodes].map((node) => node.cloneNode(true)));
+  if (done.title) el.title = done.title;
+}
+
 /** Typeset `tex` into `el`, now if KaTeX is loaded, else once it is. */
 export function typeset(view: EditorView, el: HTMLElement, tex: string, display: boolean): void {
   if (katex) {
-    render(katex, el, tex, display);
+    renderCached(katex, el, tex, display);
     return;
   }
   el.textContent = tex;
   loadKatex().then((k) => {
-    render(k, el, tex, display);
+    renderCached(k, el, tex, display);
     // It just changed size under CodeMirror's feet.
     if (el.isConnected) view.requestMeasure();
   }, () => { /* the source stays up */ });
