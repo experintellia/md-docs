@@ -32,8 +32,12 @@ function holdUntilReplayed(replayed: Promise<unknown>): void {
     document.body.classList.remove('replaying');
   };
   // collab.replayed settles within 10 s and never rejects, so the page cannot
-  // stay hidden for good. What runs after it may throw; the page shows anyway.
-  replayed.then(done, done);
+  // stay hidden for good. What runs after it may throw: the page shows anyway,
+  // and the error is logged, as it was when the editor was built synchronously.
+  replayed.then(done, (err: unknown) => {
+    done();
+    console.error('main: could not start the editor', err);
+  });
 }
 
 function main(): void {
