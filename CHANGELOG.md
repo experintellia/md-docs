@@ -42,6 +42,12 @@ All notable changes to MD-Docs are documented here. This project adheres to
   margin under its bullet, number or checkbox, and a nested item starts under
   its parent's text. The text also stays where it is when the cursor enters
   the line and the bullet turns back into `- `.
+- The `.xdc` is 35 KB (5%) smaller, 709 KB instead of 745 KB, with nothing
+  left out: it is zipped with zopfli (the same deflate format, packed tighter),
+  and the build drops code the app never runs: the HTML and CSS
+  autocompletion tables, unused code-highlighting dialects, and a schema
+  module Yjs's logging pulled in. The app also parses 37 KB less script at
+  start.
 - The editor keeps a 10px gutter at the window's sides, so no box, bar or line
   touches the edge.
 - Bold, italic and strikethrough (buttons and shortcuts) follow the text that
@@ -61,6 +67,11 @@ All notable changes to MD-Docs are documented here. This project adheres to
 - Scrolling back over formulas no longer typesets them again: each formula's
   output is kept and copied, which takes about a fifth off the work of
   scrolling through a math-heavy note.
+- A document with a long edit history opens many times faster. The stored
+  edits used to be replayed into the open editor, one full redraw per saved
+  batch; they now load before the editor is built. On a phone-speed CPU a
+  58 KB document with 600 saved batches took 10 s to open and now takes about
+  1 s, and one of 232 KB with 2000 batches went from over a minute to about 3 s.
 - Clicking a link no longer closes the app on Delta Chat Desktop. y-webxdc
   answered the `beforeunload` that Desktop fires for its "Open link?" dialog
   by closing the window itself; that listener is no longer registered, and

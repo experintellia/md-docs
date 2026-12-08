@@ -50,7 +50,7 @@ documents without math start as before.
 | Keep the fonts as files instead of letting Vite inline the small ones as base64 into the app's stylesheet | ≈0 KB, but 16 KB less CSS to parse on every start | ✅ `assetsInlineLimit` |
 | Load the KaTeX script on first use | 0 KB, but no startup cost without math | ✅ |
 | Drop the `\mathfrak` / `\mathscr` / `\mathcal` fonts | 45 KB | ❌ No system font stands in, and `\mathfrak{g}` shown as a plain g means something else |
-| Recompress the `.xdc` with zopfli instead of deflate -9 | 16 KB (the whole app, not just math) | Not here: replaces `vite-plugin-zip-pack`, so it's its own change |
+| Recompress the `.xdc` with zopfli instead of deflate -9 | 16 KB (the whole app, not just math) | ✅ later, on its own: `xdc()` in `vite.config.ts` |
 
 ## Options at a glance
 

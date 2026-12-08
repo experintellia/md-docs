@@ -1,7 +1,9 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { crc32 } from 'node:zlib';
+import { deflate } from '@gfx/zopfli';
 import { defineConfig, type PluginOption } from 'vite';
-import zipPack from 'vite-plugin-zip-pack';
 import { mockWebxdc } from '@webxdc/vite-plugins';
 
 // Inject the Eruda mobile console into the bundle when ERUDA=1 is set, so the
@@ -113,13 +115,132 @@ function thirdPartyLicenses({ emit }: { emit: boolean }): PluginOption {
   };
 }
 
+// The app never turns on autocompletion, but lang-markdown, lang-html and
+// lang-css each attach a completion source to their language, and with it the
+// tables it draws on: every HTML tag and attribute, every CSS property and
+// value. Unreachable, but referenced, so tree-shaking keeps them: 23 KB of
+// script parsed on every start, 8 KB of the `.xdc`. lang-html's auto-closing
+// of tags is a separate extension and stays.
+function noCompletion(): PluginOption {
+  const cuts: [RegExp, string, string][] = [
+    [/\/@codemirror\/lang-markdown\/dist\/index\.js$/, 'support.push(lang.data.of({ autocomplete: htmlTagCompletion }));', ''],
+    [/\/@codemirror\/lang-html\/dist\/index\.js$/, 'htmlLanguage.data.of({ autocomplete: htmlCompletionSourceWith(config) }),', ''],
+    [/\/@codemirror\/lang-css\/dist\/index\.js$/, 'cssLanguage.data.of({ autocomplete: cssCompletionSource })', '[]'],
+  ];
+  return {
+    name: 'no-completion',
+    enforce: 'pre',
+    transform(code, id) {
+      const cut = cuts.find(([file]) => file.test(id));
+      if (!cut) return;
+      // Fail the build, not the size budget, if an upgrade reshapes this.
+      if (!code.includes(cut[1])) this.error(`no-completion: ${id} no longer matches; update the pattern`);
+      return { code: code.replace(cut[1], cut[2]), map: null };
+    },
+  };
+}
+
+// Calls Rollup can't tell are free of side effects, so it keeps them even when
+// nothing uses the result.
+// - The legacy modes build each dialect with a call (`clike({...})`), so
+//   importing c/cpp/java also keeps the shader, nesC, Squirrel, Ceylon and
+//   Objective-C++ dialects, JSON-LD and Cython: 6 KB of script.
+// - Yjs logs through lib0/logging, which imports lib0/dom, whose top-level
+//   `$.$custom(...)` schemas keep all of lib0/schema: 8 KB of script.
+function pureCalls(): PluginOption {
+  const marks: [RegExp, RegExp][] = [
+    [/\/@codemirror\/legacy-modes\/mode\/\w+\.js$/, /(?<!function )\b(?:clike|mkJavaScript|mkPython|mkXML|words)\(/g],
+    [/\/lib0\/dom\.js$/, /\$\.\$custom\(/g],
+  ];
+  return {
+    name: 'pure-calls',
+    enforce: 'pre',
+    transform(code, id) {
+      const mark = marks.find(([file]) => file.test(id));
+      if (!mark) return;
+      const out = code.replace(mark[1], '/*@__PURE__*/$&');
+      if (out === code && /clike\.js$|dom\.js$/.test(id)) this.error(`pure-calls: ${id} no longer matches; update the pattern`);
+      return { code: out, map: null };
+    },
+  };
+}
+
+// Writes the `.xdc`: a plain zip, each file deflated (method 8, what every zip
+// reader and messenger inflates) or stored where deflate doesn't help (fonts,
+// icon). The deflate stream comes from zopfli rather than zlib's level 9: it
+// spends ~6 s searching for a shorter encoding of the same format, and the
+// `.xdc` comes out 23 KB (3%) smaller. Entries carry a fixed date, so the same
+// build gives the same file.
+function xdc(fileName: string): PluginOption {
+  let outDir = 'dist';
+  return {
+    name: 'xdc',
+    apply: 'build',
+    configResolved(config) {
+      outDir = config.build.outDir;
+    },
+    async closeBundle() {
+      const files: string[] = [];
+      (function walk(dir: string) {
+        for (const f of readdirSync(dir).sort()) {
+          const path = join(dir, f);
+          if (statSync(path).isDirectory()) walk(path);
+          else files.push(path);
+        }
+      })(outDir);
+      const DATE = 0x0021; // 1980-01-01, the earliest a zip can say.
+      const local: Buffer[] = [];
+      const central: Buffer[] = [];
+      let offset = 0;
+      for (const path of files) {
+        const name = Buffer.from(relative(outDir, path).split('\\').join('/'));
+        const data = readFileSync(path);
+        const packed = Buffer.from(await new Promise<Uint8Array>((resolve, reject) =>
+          deflate(data, { numiterations: 15 }, (err, out) => (err ? reject(err) : resolve(out)))));
+        const stored = packed.length >= data.length;
+        const body = stored ? data : packed;
+        const header = Buffer.alloc(30);
+        header.writeUInt32LE(0x04034b50, 0);
+        header.writeUInt16LE(20, 4); // version needed: 2.0, plain deflate
+        header.writeUInt16LE(stored ? 0 : 8, 8);
+        header.writeUInt16LE(DATE, 12);
+        header.writeUInt32LE(crc32(data), 14);
+        header.writeUInt32LE(body.length, 18);
+        header.writeUInt32LE(data.length, 22);
+        header.writeUInt16LE(name.length, 26);
+        const entry = Buffer.alloc(46);
+        entry.writeUInt32LE(0x02014b50, 0);
+        entry.writeUInt16LE(20, 4);
+        entry.writeUInt16LE(20, 6);
+        header.copy(entry, 8, 6, 30); // flags … name length
+        entry.writeUInt32LE(offset, 42);
+        local.push(header, name, body);
+        central.push(entry, name);
+        offset += header.length + name.length + body.length;
+      }
+      const directory = Buffer.concat(central);
+      const end = Buffer.alloc(22);
+      end.writeUInt32LE(0x06054b50, 0);
+      end.writeUInt16LE(files.length, 8);
+      end.writeUInt16LE(files.length, 10);
+      end.writeUInt32LE(directory.length, 12);
+      end.writeUInt32LE(offset, 16);
+      mkdirSync('dist-release', { recursive: true });
+      writeFileSync(join('dist-release', fileName), Buffer.concat([...local, directory, end]));
+    },
+  };
+}
+
 export default defineConfig({
   worker: {
     plugins: () => [thirdPartyLicenses({ emit: false })],
   },
   build: {
-    // Conservative targets matching the messengers' embedded webviews.
-    target: ['es2020', 'edge88', 'firefox78', 'chrome87', 'safari14'],
+    // Conservative targets matching the messengers' embedded webviews. No
+    // `es2020` next to them: it would lower every class field (ES2022) into
+    // helper calls, 7 KB of Pele, where the browsers below run most of them as
+    // they are (esbuild still lowers what one of them lacks).
+    target: ['edge88', 'firefox78', 'chrome87', 'safari14'],
     // ~5 KB smaller gzipped than the default esbuild minifier, for a slower build.
     minify: 'terser',
     // KaTeX's smallest fonts would otherwise be inlined into the app's own
@@ -135,14 +256,13 @@ export default defineConfig({
   plugins: [
     ...(process.env.ERUDA ? [eruda()] : []),
     katexFonts(),
+    noCompletion(),
+    pureCalls(),
     thirdPartyLicenses({ emit: true }),
     // Serve a single-peer mock webxdc.js during `vite` dev (serve:app), so the
     // app runs standalone in a browser without webxdc-dev. No-op for `build` —
     // the real webxdc.js comes from the messenger. See @webxdc/vite-plugins.
     mockWebxdc(),
-    zipPack({
-      outDir: 'dist-release',
-      outFileName: 'md-docs.xdc',
-    }),
+    xdc('md-docs.xdc'),
   ],
 });
