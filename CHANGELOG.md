@@ -29,6 +29,9 @@ All notable changes to MD-Docs are documented here. This project adheres to
   `* * *`) draw a rule as `---` does, the rule sits centred in its line, and
   while the cursor is on the line only the raw markers show, with no rule
   underneath.
+- A document waits to appear until the chat's stored updates have loaded, so
+  it does not fill in piece by piece. If that takes more than 4 seconds, a
+  progress bar shows; after 10 seconds the document appears regardless.
 
 ### Fixed
 - Clicking a link no longer closes the app on Delta Chat Desktop. y-webxdc

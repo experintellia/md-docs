@@ -38,6 +38,8 @@ export interface Collab {
   undoManager: Y.UndoManager;
   provider: WebxdcProvider;
   history: History;
+  /** The startup replay, or 10 s if it never settles. Never rejects. */
+  replayed: Promise<void>;
 }
 
 /**
@@ -109,6 +111,18 @@ export function createCollab(onDraftSave?: (ok: boolean) => void): Collab {
       };
     },
   }));
+
+  // The channel's startup replay, or 10 s, whichever comes first; it never
+  // rejects. A replay promise that rejects or never settles (spec violation)
+  // must not strand the draft or leave the page hidden.
+  const replayed = new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, 10_000);
+    const done = (): void => {
+      clearTimeout(timer);
+      resolve();
+    };
+    history.replayed().then(done, done);
+  });
 
   // Synchronous local safety net. The provider only persists via the async
   // webxdc.sendUpdate() (autosave loop + visibilitychange/beforeunload flush).
@@ -205,11 +219,9 @@ export function createCollab(onDraftSave?: (ok: boolean) => void): Collab {
         markRestored(stillUnsent);
       }
     };
-    // then(f, f) + timeout race: a rejected or never-settling replay promise
-    // (spec violation) must not strand the draft forever — worst case on such
-    // a client is the old apply-before-replay behavior, 10s late.
-    const timeout = new Promise<void>((r) => setTimeout(r, 10_000));
-    Promise.race([history.replayed(), timeout]).then(applyDraft, applyDraft);
+    // Worst case on a client whose replay never settles: the old
+    // apply-before-replay behavior, 10s late.
+    replayed.then(applyDraft);
   }
 
   // ponytail: snapshots the full doc state as base64 on each save — fine for
@@ -253,7 +265,7 @@ export function createCollab(onDraftSave?: (ok: boolean) => void): Collab {
     saveTimer = setTimeout(saveDraft, 1000);
   });
 
-  return { ydoc, ytext, awareness, undoManager, provider, history };
+  return { ydoc, ytext, awareness, undoManager, provider, history, replayed };
 }
 
 /**

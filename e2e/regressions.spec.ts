@@ -1,5 +1,5 @@
 import {
-  test, expect, press, serveMockWebxdc, chat, editor, open, write, REALTIME_UP, realtimeUp,
+  test, expect, press, serveMockWebxdc, chat, editor, open, write, peer, REALTIME_UP, realtimeUp,
 } from './fixtures';
 
 // Bugs the app has had, pinned where they lived: in the wiring between
@@ -194,4 +194,39 @@ test('Ctrl+Z in read mode changes nothing and publishes nothing', async ({ page,
   await expect(editor(page)).toContainText('hello world');
   await page.reload(); // what was published is what peers get
   await expect(editor(page)).toContainText('hello world');
+});
+
+test('a document waits for the stored updates, with a progress bar after 4 s', async ({ page, context }) => {
+  // Nothing may show while the log replays, and the bar only on a slow
+  // replay. This messenger takes 7 s to hand the log over.
+  await serveMockWebxdc(context, `{
+    const deliver = window.webxdc.setUpdateListener;
+    window.webxdc.setUpdateListener = (cb, serial) =>
+      new Promise((resolve) => setTimeout(() => resolve(deliver(cb, serial)), 7000));
+  }`);
+  await page.goto(peer('alice'));
+  const loading = page.locator('#loading');
+  await expect(page.locator('#editor')).toBeHidden();
+  await page.waitForTimeout(2000);
+  await expect(loading, 'no bar on a short wait').toBeHidden();
+  await expect(loading).toBeVisible({ timeout: 4000 });
+  await expect(page.locator('.cm-editor')).toBeVisible({ timeout: 5000 });
+  await expect(loading).toBeHidden();
+});
+
+test('a replay that never settles shows the page after 10 s', async ({ page, context }) => {
+  // The wait for the replay is capped. This messenger delivers the log but
+  // never settles its promise.
+  await serveMockWebxdc(context, `{
+    const deliver = window.webxdc.setUpdateListener;
+    window.webxdc.setUpdateListener = (cb, serial) => {
+      deliver(cb, serial);
+      return new Promise(() => {});
+    };
+  }`);
+  await page.goto(peer('alice'));
+  await expect(page.locator('#loading')).toBeVisible({ timeout: 6000 });
+  await expect(page.locator('.cm-editor')).toBeVisible({ timeout: 10_000 });
+  await write(page, 'still editable');
+  await expect(editor(page)).toContainText('still editable');
 });
