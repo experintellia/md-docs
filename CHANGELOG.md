@@ -37,6 +37,9 @@ All notable changes to MD-Docs are documented here. This project adheres to
   the flush it did on close is kept, without cancelling or closing.
 - A link in a table opens only in the browser: the click no longer also
   follows the link inside the app, which took the app's page away.
+- In read mode the browser's own undo (Ctrl/Cmd+Z, the Edit menu, shaking an
+  iPhone) undid this session's edits and sent the change to everyone. It now
+  does nothing, like every other edit while reading.
 
 ## [0.5.0] - 2026-10-31
 
