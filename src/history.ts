@@ -61,6 +61,12 @@ export interface History {
   resend(serializedYjsUpdate: string, document: string): void;
   onChange(cb: () => void): void;
   /**
+   * Apply each burst of batches the channel delivers together (the stored log
+   * at startup) inside one `transact` call, so the document makes one
+   * transaction of it instead of one per batch.
+   */
+  setTransact(transact: (apply: () => void) => void): void;
+  /**
    * Resolves once the channel's startup replay has been delivered (webxdc's
    * setUpdateListener promise, which y-webxdc discards). Resolves immediately
    * on clients whose setUpdateListener returns void.
@@ -216,6 +222,8 @@ export function setupHistory(real: typeof window.webxdc): History {
   // defineProperty installs our two overrides as own props (a plain assignment
   // would throw under strict mode when shadowing real's non-writable methods).
   const webxdc = Object.create(real) as typeof window.webxdc;
+  let transact: ((apply: () => void) => void) | null = null;
+  const burst: Array<{ payload: HistPayload }> = [];
   Object.defineProperty(webxdc, 'sendUpdate', {
     configurable: true,
     value: (update: { payload: HistPayload }, descr: '') => {
@@ -231,7 +239,24 @@ export function setupHistory(real: typeof window.webxdc): History {
   Object.defineProperty(webxdc, 'setUpdateListener', {
     configurable: true,
     value: (cb: (u: { payload: HistPayload }) => void, serial?: number) => {
+      // A burst is what arrives before the current task ends: the messenger
+      // hands the stored log over in one loop, a live edit comes on its own.
+      // Yjs cleans up after every transaction, and per batch that was most of
+      // replaying a long log: 2.1 s against 1.55 s at 2000 batches on a
+      // phone-speed CPU. The note below is still written batch by batch.
       const wrapped = (u: { payload: HistPayload }): void => {
+        if (!transact) {
+          deliver(u);
+          return;
+        }
+        burst.push(u);
+        if (burst.length > 1) return;
+        queueMicrotask(() => {
+          const all = burst.splice(0);
+          transact!(() => { for (const one of all) deliver(one); });
+        });
+      };
+      const deliver = (u: { payload: HistPayload }): void => {
         const p = u.payload;
         const blob = typeof p?.serializedYjsUpdate === 'string' ? p.serializedYjsUpdate : null;
         let id: string | null = null;
@@ -329,6 +354,7 @@ export function setupHistory(real: typeof window.webxdc): History {
       (real.sendUpdate as typeof real.sendUpdate)({ payload, document } as never, '');
     },
     onChange: (cb) => { listeners.push(cb); },
+    setTransact: (fn) => { transact = fn; },
     replayed: () => replayed,
   };
 }

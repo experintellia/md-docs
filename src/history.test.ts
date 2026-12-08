@@ -255,3 +255,36 @@ test('a re-send claims nothing, leaves a pending restore tag alone, and its auth
   listener!({ payload: { serializedYjsUpdate: blob, t: 1000, author: 'Carol' } });
   assert.deepEqual(who(), [['Carol', 1000, false]], 'the author, once her own send lands');
 });
+
+test('a burst of batches delivered together is handed on in one transaction', async () => {
+  // Yjs pays a transaction's cleanup per batch: most of replaying a long log.
+  // A messenger hands the stored log over in one go, so it is applied as one.
+  let listener: ((u: { payload: Record<string, unknown> }) => void) | undefined;
+  const history = setupHistory({
+    selfName: 'Alice',
+    setUpdateListener: (cb: typeof listener) => { listener = cb; return Promise.resolve(); },
+    sendUpdate: () => {},
+  } as unknown as typeof window.webxdc);
+  const doc = new Y.Doc();
+  let transactions = 0;
+  doc.on('afterTransaction', () => { transactions++; });
+  history.setTransact((apply) => doc.transact(apply, doc.clientID));
+  history.webxdc.setUpdateListener((u: { payload: { serializedYjsUpdate: string } }) => {
+    Y.applyUpdateV2(doc, Buffer.from(u.payload.serializedYjsUpdate, 'base64'), doc.clientID);
+  });
+  const src = new Y.Doc();
+  const blobs: string[] = [];
+  src.on('updateV2', (u: Uint8Array) => blobs.push(Buffer.from(u).toString('base64')));
+  for (const word of ['one ', 'two ', 'three ']) src.getText('codemirror').insert(src.getText('codemirror').length, word);
+  for (const blob of blobs) listener!({ payload: { serializedYjsUpdate: blob, t: 1, author: 'Bob' } });
+  await Promise.resolve();
+  assert.equal(transactions, 1, 'one transaction for the burst');
+  assert.equal(doc.getText('codemirror').toString(), 'one two three ');
+  assert.deepEqual(history.versions().map((v) => v.text), ['one ', 'one two ', 'one two three ']);
+  // A batch arriving later, on its own, is applied on its own.
+  src.getText('codemirror').insert(0, '0 ');
+  listener!({ payload: { serializedYjsUpdate: blobs[3], t: 2, author: 'Bob' } });
+  await Promise.resolve();
+  assert.equal(transactions, 2);
+  assert.equal(doc.getText('codemirror').toString(), '0 one two three ');
+});

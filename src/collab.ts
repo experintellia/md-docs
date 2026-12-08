@@ -75,6 +75,9 @@ export function createCollab(onDraftSave?: (ok: boolean) => void): Collab {
   const history = setupHistory(window.webxdc);
   const webxdc = history.webxdc;
   const ydoc = new Y.Doc();
+  // Our client ID as the origin, as y-webxdc applies a batch from the chat:
+  // neither the provider nor realtime.ts sends it on again.
+  history.setTransact((apply) => ydoc.transact(apply, ydoc.clientID));
   const ytext = ydoc.getText('codemirror');
   // Bound by yCollab to render remote cursors; local cursor state and the
   // peer-to-peer transport are set up in realtime.ts (the realtime channel).
