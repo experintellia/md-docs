@@ -60,6 +60,10 @@ export class TableWidget extends WidgetType {
     // which has its own job.
     wrap.addEventListener('mousedown', (event) => {
       if ((event.target as Element | null)?.closest('a')) return;
+      // Nor on the scrollbar of a table too wide for the screen: that scrolls
+      // it, as on a wide formula (math.ts).
+      const scrollbar = wrap.scrollWidth > wrap.clientWidth && event.offsetY >= wrap.clientHeight;
+      if (event.target === wrap && scrollbar) return;
       event.preventDefault();
       view.dispatch({ selection: { anchor: this.spec.from } });
     });
@@ -85,11 +89,22 @@ export class TableWidget extends WidgetType {
       const cell = tr.appendChild(document.createElement(tag));
       // Logical, so a right-to-left table's "start" is its right-hand edge.
       if (align[column]) cell.style.textAlign = align[column]!;
+      // A short cell is never broken; a longer one wraps, down to the width
+      // the stylesheet keeps for it, which twenty letters about fill, or ten
+      // of a script set twice as wide. Math does not count: its source says
+      // nothing of its width.
+      const length = segments.reduce(
+        (sum, segment) => sum + (segment.math ? 0 : segment.text.replace(WIDE, 'xx').length), 0);
+      if (length > 20) cell.className = 'md-table-prose';
       for (const segment of segments) cell.append(node(segment, view, budget));
     });
     return tr;
   }
 }
+
+// Characters set a full em wide, about two Latin letters: Chinese, Japanese
+// and Korean, and their full-width punctuation and forms.
+const WIDE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uff60]/gu;
 
 function node(segment: Segment, view: EditorView, budget: { left: number }): Node {
   if (segment.math && mathCost(segment.math.tex) <= budget.left) {

@@ -315,6 +315,17 @@ html.dark {
   padding: 0.25em 0.6em;
   /* The table carries its own dir, so `start` is its leading edge. */
   text-align: start;
+  /* A table too wide for the screen scrolls sideways in its wrapper rather
+     than being squeezed to fit. The editor wraps anywhere, mid-word included,
+     so nothing else stops a column: five of them on a phone came out three
+     letters wide. */
+  white-space: pre;
+}
+/* A cell of prose (table.ts) wraps, but its column keeps this much. 40vw, so
+   that two such columns still share a small phone. */
+.md-table .md-table-prose {
+  white-space: pre-wrap;
+  min-width: min(10em, 40vw);
 }
 .md-table th {
   background: var(--toolbar-bg);
