@@ -181,3 +181,70 @@ test('a large document catches up in one frame instead of overflowing the call s
   Y.applyUpdate(peer, sent[0].subarray(1));
   assert.equal(peer.getText('codemirror').toString(), text);
 });
+
+// A peer's awareness state, as a modified client could send it.
+function peerFrame(state: Record<string, unknown>): Uint8Array {
+  const peer = track(new Awareness(new Y.Doc()));
+  peer.setLocalState(state);
+  const body = encodeAwarenessUpdate(peer, [peer.clientID]);
+  const out = new Uint8Array(body.length + 1);
+  out[0] = 1;
+  out.set(body, 1);
+  return out;
+}
+const onlyPeer = (awareness: Awareness): Record<string, unknown> =>
+  [...awareness.getStates()].find(([id]) => id !== awareness.clientID)![1];
+
+test('a peer colour that is not a plain colour is dropped, so it cannot inject CSS', () => {
+  // yCollab writes `user.color` into a style attribute as is: `red; position:
+  // fixed; …` would let a peer cover the whole app with its own content.
+  const { awareness, fire } = setup();
+  fire(peerFrame({
+    user: { name: 'Mallory', color: 'red; position:fixed; inset:0', colorLight: 'red;width:100vw' },
+  }));
+  const user = onlyPeer(awareness).user as Record<string, unknown>;
+  assert.equal(user.name, 'Mallory');
+  assert.equal(user.color, undefined);
+  assert.equal(user.colorLight, undefined);
+});
+
+test('a well-formed peer state passes through unchanged', () => {
+  const { awareness, fire } = setup();
+  const state = {
+    user: { name: 'Bob', color: 'hsl(120 70% 50%)', colorLight: 'hsl(120 70% 50% / 0.35)' },
+    cursor: {
+      anchor: { type: { client: 1, clock: 2 }, tname: null, item: { client: 1, clock: 3 }, assoc: 0 },
+      head: { type: null, tname: 'codemirror', item: null, assoc: -1 },
+    },
+  };
+  fire(peerFrame(state));
+  assert.deepEqual(onlyPeer(awareness), state);
+  const hex = setup();
+  hex.fire(peerFrame({ user: { name: 'Bob', color: '#30bced', colorLight: '#30bced33' } }));
+  assert.equal((onlyPeer(hex.awareness).user as Record<string, unknown>).color, '#30bced');
+});
+
+test('a malformed peer cursor or name is dropped, so it cannot crash the cursor plugin', () => {
+  const { awareness, fire } = setup();
+  fire(peerFrame({
+    user: { name: { not: 'text' }, color: 'hsl(1 70% 50%)' },
+    cursor: { anchor: { type: { client: 1, clock: 'x' }, item: { client: 'a', clock: {} } }, head: null },
+  }));
+  const state = onlyPeer(awareness);
+  assert.equal(state.cursor, undefined);
+  assert.deepEqual(state.user, { color: 'hsl(1 70% 50%)' });
+});
+
+test('a peer cursor with a negative clock or a foreign type name is dropped', () => {
+  // Y.createAbsolutePositionFromRelativePosition throws on a negative clock,
+  // and an unknown type name makes Yjs create a root type for it.
+  for (const anchor of [
+    { type: null, tname: 'codemirror', item: { client: 1, clock: -5 }, assoc: 0 },
+    { type: { client: 1, clock: -2 }, tname: null, item: null, assoc: 0 },
+    { type: null, tname: 'somethingelse', item: null, assoc: 0 },
+  ]) {
+    const { awareness, fire } = setup();
+    fire(peerFrame({ cursor: { anchor, head: anchor } }));
+    assert.equal(onlyPeer(awareness).cursor, undefined, JSON.stringify(anchor));
+  }
+});

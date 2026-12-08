@@ -83,9 +83,41 @@ function fingerprintOf(blob: string): string {
   return seen!;
 }
 
-test('a note surviving a launch means that batch aborted us: it is quarantined', () => {
+// The note an abort leaves on the launch after one that already counted it:
+// the strike tally from that launch stays, the note is back.
+function strandAgain(id: string): void {
+  localStorage.setItem(POISON_KEY, JSON.stringify({ ...poison(), pending: id }));
+}
+
+test('a note surviving one launch is not enough: the app may have been killed for another reason', () => {
+  // Swiping the app away, or the OS killing it for memory, mid-replay leaves
+  // the same note an abort does. Quarantining on that would drop a good batch
+  // on this device for good — and every later batch from its author with it.
+  const blob = blobOf('good, but we were killed while decoding it');
+  const id = fingerprintOf(blob);
+  strand(id);
+
+  const { real, fire } = fakeWebxdc();
+  const history = setupHistory(real);
+  assert.deepEqual(poison().bad, [], 'nothing quarantined yet');
+  let decoded = 0;
+  history.webxdc.setUpdateListener(() => { decoded++; });
+  fire({ serializedYjsUpdate: blob, t: 1, author: 'Alice' });
+  assert.equal(decoded, 1, 'the batch is tried again');
+
+  // It decoded fine, so the strike is forgotten: one more kill later is again
+  // only one strike, not the second.
+  strand(id);
+  setupHistory(fakeWebxdc().real);
+  assert.deepEqual(poison().bad, [], 'a strike does not outlive a clean decode');
+});
+
+test('a note surviving two launches in a row means that batch aborted us: it is quarantined', () => {
   const blob = blobOf('poison');
-  strand(fingerprintOf(blob));
+  const id = fingerprintOf(blob);
+  strand(id);
+  setupHistory(fakeWebxdc().real); // first strike; replaying it aborts again
+  strandAgain(id);
 
   const { real, fire } = fakeWebxdc();
   const history = setupHistory(real);
@@ -103,7 +135,10 @@ test('a note surviving a launch means that batch aborted us: it is quarantined',
 test('quarantining one batch does not block the rest of the log', () => {
   const bad = blobOf('poison');
   const good = blobOf('real edit');
-  strand(fingerprintOf(bad));
+  const id = fingerprintOf(bad);
+  strand(id);
+  setupHistory(fakeWebxdc().real);
+  strandAgain(id);
 
   const { real, fire } = fakeWebxdc();
   const history = setupHistory(real);

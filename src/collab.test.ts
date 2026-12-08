@@ -1,4 +1,4 @@
-import { test, after } from 'node:test';
+import { test, after, mock } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { GlobalRegistrator } from '@happy-dom/global-registrator';
 import * as Y from 'yjs';
@@ -392,6 +392,142 @@ test('a beforeunload neither cancels nor closes the app, and still flushes', asy
     assert.ok(localStorage.getItem(DRAFT_KEY), 'and the local draft is written');
   } finally {
     window.close = close;
+    localStorage.removeItem(DRAFT_KEY);
+  }
+});
+
+test('a replay slower than 10 s is waited for before the draft is compared', async () => {
+  // The draft is compared with the document to find what never reached the
+  // chat. Compared with a half-replayed document, edits the chat already has
+  // look unsent and went out again: a duplicate batch for every peer, and
+  // others' edits credited to us. Only the page reveal is bounded by 10 s.
+  const prev = new Y.Doc();
+  prev.getText(KEY).insert(0, 'first');
+  const early = snapshot(prev);
+  prev.getText(KEY).insert(5, ' second');
+  const late = fromUint8Array(Y.encodeStateAsUpdateV2(prev, Y.encodeStateVectorFromUpdateV2(toUint8Array(early))));
+  localStorage.setItem(DRAFT_KEY, snapshot(prev));
+  localStorage.setItem(OWN_KEY, JSON.stringify([prev.clientID]));
+
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  try {
+    const sent: Sent[] = [];
+    (window as unknown as { webxdc: unknown }).webxdc = {
+      selfAddr: 'alice@example.com',
+      selfName: 'Alice',
+      sendUpdate: (u: Sent) => { sent.push(u); },
+      // A long log on a slow phone: the second half arrives after 12 s.
+      setUpdateListener: (cb: (u: { payload: object }) => void) => {
+        cb({ payload: { serializedYjsUpdate: early } });
+        return new Promise<void>((resolve) => {
+          for (let t = 1; t <= 12; t++) {
+            setTimeout(() => {
+              if (t === 12) {
+                cb({ payload: { serializedYjsUpdate: late } });
+                resolve();
+              }
+            }, t * 1000);
+          }
+        });
+      },
+    };
+    const collab = createCollab();
+    for (let t = 0; t < 20; t++) {
+      mock.timers.tick(1000);
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+    collab.provider.syncToChatPeers();
+    assert.equal(collab.ytext.toString(), 'first second');
+    assert.deepEqual(sent, [], 'nothing the chat already has goes out again');
+  } finally {
+    mock.timers.reset();
+    localStorage.removeItem(DRAFT_KEY);
+  }
+});
+
+test('a replay that never settles still restores the draft, after a minute', async () => {
+  const prev = new Y.Doc();
+  prev.getText(KEY).insert(0, 'unsent');
+  localStorage.setItem(DRAFT_KEY, snapshot(prev));
+  localStorage.setItem(OWN_KEY, JSON.stringify([prev.clientID]));
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  try {
+    (window as unknown as { webxdc: unknown }).webxdc = {
+      selfAddr: 'alice@example.com',
+      selfName: 'Alice',
+      sendUpdate: () => {},
+      setUpdateListener: () => new Promise<void>(() => {}), // spec violation
+    };
+    const collab = createCollab();
+    for (let t = 0; t < 61; t++) {
+      mock.timers.tick(1000);
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+    assert.equal(collab.ytext.toString(), 'unsent');
+  } finally {
+    mock.timers.reset();
+    localStorage.removeItem(DRAFT_KEY);
+  }
+});
+
+test('recovered unsent work is not undone by the first undo', async () => {
+  // Re-applied with a tracked origin, the whole recovered tail was one undo
+  // step: one Ctrl+Z too many deleted it, for everyone.
+  const prev = new Y.Doc();
+  prev.getText(KEY).insert(0, 'synced');
+  const log = snapshot(prev);
+  prev.getText(KEY).insert(6, ' UNSENT WORK');
+  const sent = stage(prev, log, [prev.clientID]);
+
+  const collab = createCollab();
+  await settle();
+  assert.equal(collab.ytext.toString(), 'synced UNSENT WORK');
+  collab.undoManager.undo();
+  assert.equal(collab.ytext.toString(), 'synced UNSENT WORK', 'nothing of ours to undo yet');
+  collab.provider.syncToChatPeers();
+  assert.equal(sent.length, 1, 'and the recovered work still goes out, as ours');
+  assert.ok(sent[0].info);
+  assert.equal(rebuilt(log, sent), 'synced UNSENT WORK');
+  localStorage.removeItem(DRAFT_KEY);
+});
+
+test('typing while a slow replay finishes is saved to the device with the old draft', async () => {
+  // The editor shows after 10 s, but the draft is restored only once the
+  // replay ends. A save in between kept nothing, so what was typed then was
+  // lost if the phone suspended the app; it may not overwrite the old draft's
+  // unsent work either.
+  const prev = new Y.Doc();
+  prev.getText(KEY).insert(0, 'old unsent');
+  localStorage.setItem(DRAFT_KEY, snapshot(prev));
+  localStorage.setItem(OWN_KEY, JSON.stringify([prev.clientID]));
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  try {
+    (window as unknown as { webxdc: unknown }).webxdc = {
+      selfAddr: 'alice@example.com',
+      selfName: 'Alice',
+      sendUpdate: () => {},
+      setUpdateListener: () => new Promise<void>(() => {}), // still replaying
+    };
+    const collab = createCollab();
+    for (let t = 0; t < 12; t++) {
+      mock.timers.tick(1000);
+      await Promise.resolve();
+    }
+    collab.ytext.insert(0, 'typed ');
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    window.dispatchEvent(new Event('visibilitychange'));
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+
+    const saved = new Y.Doc();
+    Y.applyUpdateV2(saved, toUint8Array(localStorage.getItem(DRAFT_KEY)!));
+    const text = saved.getText(KEY).toString();
+    assert.ok(text.includes('typed '), `the new typing is saved: ${text}`);
+    assert.ok(text.includes('old unsent'), `and the old draft kept: ${text}`);
+    assert.ok((ownIds() as number[]).includes(collab.ydoc.clientID), 'and listed as ours');
+  } finally {
+    mock.timers.reset();
     localStorage.removeItem(DRAFT_KEY);
   }
 });
