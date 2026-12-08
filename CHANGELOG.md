@@ -31,6 +31,10 @@ All notable changes to MD-Docs are documented here. This project adheres to
   underneath.
 
 ### Fixed
+- Clicking a link no longer closes the app on Delta Chat Desktop. y-webxdc
+  answered the `beforeunload` that Desktop fires for its "Open link?" dialog
+  by closing the window itself; that listener is no longer registered, and
+  the flush it did on close is kept, without cancelling or closing.
 - A link in a table opens only in the browser: the click no longer also
   follows the link inside the app, which took the app's page away.
 
