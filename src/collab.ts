@@ -6,6 +6,10 @@ import { setupHistory, type History } from './history.ts';
 
 // localStorage key for the synchronous crash/exit safety net (see below).
 const DRAFT_KEY = 'md-docs-draft';
+// The origin a recovered draft is applied with; see applyDraft.
+const DRAFT_ORIGIN = Symbol('draft');
+// How long the draft waits for a replay that never settles; see replayDone.
+const REPLAY_CAP = 60_000;
 // The Yjs client IDs this device has edited under while those edits may still
 // be missing from the chat. Every app start is a new ID; a restored draft's
 // unsent tail is ours only if it carries one of these.
@@ -124,6 +128,22 @@ export function createCollab(onDraftSave?: (ok: boolean) => void): Collab {
     history.replayed().then(done, done);
   });
 
+  // When to compare the draft with the document: once the replay has really
+  // finished. A slow replay (a long log on a slow phone) is not over at 10 s,
+  // and compared with a half-replayed document, edits the chat already has
+  // look unsent and go out again: a duplicate batch for every peer, others'
+  // edits sent as ours, and a longer log for the next, slower replay. Only the
+  // page reveal is bounded by 10 s. The cap here is for a replay that never
+  // settles (spec violation), which would otherwise leave the crash net off.
+  const replayDone = new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, REPLAY_CAP);
+    const done = (): void => {
+      clearTimeout(timer);
+      resolve();
+    };
+    history.replayed().then(done, done);
+  });
+
   // Synchronous local safety net. The provider only persists via the async
   // webxdc.sendUpdate() (autosave loop + visibilitychange/beforeunload flush).
   // On iOS the webview is suspended the instant the app backgrounds, before
@@ -191,7 +211,11 @@ export function createCollab(onDraftSave?: (ok: boolean) => void): Collab {
         // apart needs to know which of our sends landed; build that only if
         // the missing line is ever missed.
         if (stillUnsent.length > 0) {
-          Y.applyUpdateV2(ydoc, update);
+          // An origin the provider queues (anything but our client ID) and the
+          // undo manager does not track (it tracks null): the recovered work
+          // goes out as ours, but is no undo step, which one Ctrl+Z too many
+          // would have deleted for everyone.
+          Y.applyUpdateV2(ydoc, update, DRAFT_ORIGIN);
         } else {
           // Our client ID as the origin is what the provider and realtime.ts
           // read as "from the chat": neither queues nor re-broadcasts it.
@@ -219,9 +243,7 @@ export function createCollab(onDraftSave?: (ok: boolean) => void): Collab {
         markRestored(stillUnsent);
       }
     };
-    // Worst case on a client whose replay never settles: the old
-    // apply-before-replay behavior, 10s late.
-    replayed.then(applyDraft);
+    replayDone.then(applyDraft);
   }
 
   // ponytail: snapshots the full doc state as base64 on each save — fine for
