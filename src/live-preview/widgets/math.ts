@@ -180,14 +180,19 @@ export class MathWidget extends WidgetType {
 // The output depends on the TeX and the mode alone: macros cannot be defined
 // (see DEFINERS), so one formula cannot change how another renders.
 //
-// ponytail: bounded by count, oldest out first. A formula's DOM is a few KB,
-// so the bound is a few MB at most; size it by bytes if formulas get huge.
-const CACHE_MAX = 500;
+// Bounded by the TeX it holds, oldest out first: typeset DOM grows with the
+// TeX (a formula near MAX_TEX is over a MB of it), and the TeX comes from other
+// chat members. A long formula is not kept at all; ordinary ones are tens of
+// characters, so thousands fit.
+const CACHE_TEX = 30_000;
+const CACHE_ONE = 1_000;
 const cache = new Map<string, HTMLElement>();
+let cached = 0; // TeX characters held
 
 /** Empty the cache. For tests that count how much TeX gets typeset. */
 export function forgetTypeset(): void {
   cache.clear();
+  cached = 0;
 }
 
 /** `render`, from the cache when this TeX was typeset before. */
@@ -196,12 +201,20 @@ export function renderCached(k: Katex, el: HTMLElement, tex: string, displayMode
   let done = cache.get(key);
   if (done) {
     cache.delete(key); // most recently used goes last
+    cache.set(key, done);
   } else {
     done = document.createElement('span');
     render(k, done, tex, displayMode);
-    if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value!);
+    if (tex.length <= CACHE_ONE) {
+      cache.set(key, done);
+      cached += key.length;
+      for (const old of cache.keys()) {
+        if (cached <= CACHE_TEX) break;
+        cache.delete(old);
+        cached -= old.length;
+      }
+    }
   }
-  cache.set(key, done);
   el.replaceChildren(...[...done.childNodes].map((node) => node.cloneNode(true)));
   if (done.title) el.title = done.title;
 }

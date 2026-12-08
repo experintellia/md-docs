@@ -392,3 +392,23 @@ test('a formula is typeset once, and copied when it scrolls back into view', () 
   assert.equal(b.title, a.title);
   assert.match(b.title, /Too long/);
 });
+
+test('the formula cache is bounded by size, not only by count', () => {
+  // TeX comes from other chat members, and a long formula typesets to MBs of
+  // DOM: kept by count alone, 500 of them could hold gigabytes.
+  forgetTypeset();
+  let calls = 0;
+  const counting = { ...katex, render: (...args: Parameters<typeof katex.render>) => { calls++; katex.render(...args); } } as typeof katex;
+  const big = `${'x^2+'.repeat(400)}x`; // 1,601 characters
+  renderCached(counting, document.createElement('div'), big);
+  renderCached(counting, document.createElement('div'), big);
+  assert.equal(calls, 2, 'a long formula is not kept');
+  // Many short ones, more TeX than the cache holds: the first falls out.
+  calls = 0;
+  const many = Array.from({ length: 200 }, (_, i) => `${'a+'.repeat(100)}${i}`);
+  for (const tex of many) renderCached(counting, document.createElement('span'), tex);
+  renderCached(counting, document.createElement('span'), many[199]);
+  assert.equal(calls, 200, 'the latest is kept');
+  renderCached(counting, document.createElement('span'), many[0]);
+  assert.equal(calls, 201, 'the oldest is gone');
+});
