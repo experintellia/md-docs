@@ -30,6 +30,10 @@ All notable changes to MD-Docs are documented here. This project adheres to
   while the cursor is on the line only the raw markers show, with no rule
   underneath.
 
+### Fixed
+- A link in a table opens only in the browser: the click no longer also
+  follows the link inside the app, which took the app's page away.
+
 ## [0.5.0] - 2026-10-31
 
 ### Added

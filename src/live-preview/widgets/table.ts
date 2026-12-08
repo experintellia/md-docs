@@ -114,7 +114,13 @@ function node(segment: Segment, view: EditorView, budget: { left: number }): Nod
     // instead of following the link, so open it here as the live preview does
     // for a link in ordinary text.
     el.addEventListener('mousedown', (event) => { event.preventDefault(); });
-    el.addEventListener('click', () => { window.open(segment.href, '_blank'); });
+    // The click's own default would also follow the href in this page, taking
+    // the app's page away (on Delta Chat Desktop, a navigation it turns into
+    // its "Open link?" dialog). The link opens in window.open only.
+    el.addEventListener('click', (event) => {
+      event.preventDefault();
+      window.open(segment.href, '_blank');
+    });
   }
   return el;
 }
