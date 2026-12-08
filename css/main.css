@@ -296,6 +296,18 @@ html, body {
 .help-tools td:first-child { width: 4em; font-size: 1.0625rem; }
 .help-tools svg + svg { margin-left: 8px; }
 .help-note { color: var(--muted); font-size: 0.875rem; }
+/* A key to press, as a keycap. */
+.help-card kbd {
+  padding: 0 5px;
+  font: inherit;
+  font-size: 0.8125rem;
+  white-space: nowrap;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+}
+.help-keys td:first-child { width: 1%; padding-right: 24px; }
 .help-card code {
   padding: 1px 5px;
   background: var(--code-bg);

@@ -40,6 +40,20 @@ test('toolbar formats the selection and keeps the editor focused', async ({ page
   await expect(page.locator('.cm-editor')).toHaveClass(/cm-focused/);
 });
 
+test('the shortcut a button announces is the one that works', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'no hardware keyboard');
+  // aria-keyshortcuts says Control on Windows and Linux, Meta on a Mac: what
+  // the help and the tooltip show has to be what CodeMirror binds there.
+  for (const [name, cls] of [['Bold', 'md-strong'], ['Italic', 'md-emphasis'], ['Strikethrough', 'md-strike']]) {
+    const keys = await page.getByRole('button', { name, exact: true }).getAttribute('aria-keyshortcuts');
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.insertText('word');
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.press(keys!);
+    await expect(page.locator(`.${cls}`), `${name}: ${keys}`).toContainText('word');
+  }
+});
+
 test('bold follows the text that is already bold', async ({ page, isMobile }) => {
   await page.keyboard.insertText('- **one**\n- two');
   await page.keyboard.press('ControlOrMeta+a');

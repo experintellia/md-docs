@@ -35,26 +35,29 @@ import { faSvg, onPress, utilButton } from './icon.ts';
 import { trapFocus } from './modal.ts';
 import { historyButton } from './history-view.ts';
 import { isMobile } from '../peer-flags.ts';
+import { SHORTCUTS, ariaKeys, formatKey, keysOf } from './shortcuts.ts';
 import type { Collab } from '../collab.ts';
 
 interface Action {
   icon: () => Node;
   title: string;
   run: Command;
+  /** Its shortcut, as CodeMirror spells it (see shortcuts.ts). */
+  key?: string;
   /** Left out where the toolbar is short of room (touch, narrow windows). */
   wideOnly?: boolean;
 }
 
 const ACTIONS: Action[] = [
-  { icon: () => faSvg(faHeading), title: 'Heading (cycle level)', run: cycleHeading },
-  { icon: () => faSvg(faBold), title: 'Bold', run: toggleBold },
-  { icon: () => faSvg(faItalic), title: 'Italic', run: toggleItalic },
-  { icon: () => faSvg(faStrikethrough), title: 'Strikethrough', run: toggleStrikethrough, wideOnly: true },
+  { icon: () => faSvg(faHeading), title: 'Heading (cycle level)', run: cycleHeading, key: 'Mod-Shift-h' },
+  { icon: () => faSvg(faBold), title: 'Bold', run: toggleBold, key: 'Mod-b' },
+  { icon: () => faSvg(faItalic), title: 'Italic', run: toggleItalic, key: 'Mod-i' },
+  { icon: () => faSvg(faStrikethrough), title: 'Strikethrough', run: toggleStrikethrough, key: 'Mod-Shift-x', wideOnly: true },
   { icon: () => faSvg(faHighlighter), title: 'Highlight', run: toggleHighlight },
-  { icon: () => faSvg(faListUl), title: 'Bullet list', run: toggleBullet },
-  { icon: () => faSvg(faSquareCheck), title: 'Checklist item', run: toggleChecklist },
-  { icon: () => faSvg(faOutdent), title: 'Outdent list item', run: indentLess },
-  { icon: () => faSvg(faIndent), title: 'Indent list item', run: indentMore },
+  { icon: () => faSvg(faListUl), title: 'Bullet list', run: toggleBullet, key: 'Mod-Shift-8' },
+  { icon: () => faSvg(faSquareCheck), title: 'Checklist item', run: toggleChecklist, key: 'Mod-Shift-c' },
+  { icon: () => faSvg(faOutdent), title: 'Outdent list item', run: indentLess, key: 'Shift-Tab' },
+  { icon: () => faSvg(faIndent), title: 'Indent list item', run: indentMore, key: 'Tab' },
 ];
 
 /**
@@ -76,6 +79,10 @@ export function mountToolbar(container: HTMLElement, view: EditorView, collab?: 
   for (const action of ACTIONS) {
     const btn = utilButton(action.icon, action.title);
     btn.classList.add('md-tool-cmd'); // hidden in read mode, see readModeButton
+    if (action.key) {
+      btn.title = `${action.title} (${formatKey(action.key)})`;
+      btn.setAttribute('aria-keyshortcuts', ariaKeys(action.key));
+    }
     if (action.wideOnly) btn.classList.add('md-tool-wide');
     onPress(btn, () => {
       action.run(view);
@@ -284,6 +291,10 @@ function buildHelp(): HTMLElement {
       </table>
       <p class="help-note">On a phone or in a narrow window, history, theme and
          help sit behind ${ico(faEllipsisVertical)}.</p>
+      <h2>Keyboard shortcuts</h2>
+      <table class="help-keys">
+        ${SHORTCUTS.map((s) => `<tr><td>${keysOf(s).map((k) => `<kbd>${formatKey(k)}</kbd>`).join(' ')}</td><td>${s.label}</td></tr>`).join('')}
+      </table>
     </div>`;
 
   const close = (): void => {
