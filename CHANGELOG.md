@@ -6,7 +6,7 @@ All notable changes to MD-Docs are documented here. This project adheres to
 ## [Unreleased]
 
 ### Added
-- The help lists the keyboard shortcuts, as Ctrl+B or ⌘B to match the
+- On a desktop, the help lists the keyboard shortcuts, as Ctrl+B or ⌘B to match the
   platform, and a toolbar button's tooltip shows its shortcut (#64).
 - Obsidian callouts: a quote whose first line is `> [!info] Title` is drawn as
   a box in its type's colour, with the type's icon in place of the marker. The

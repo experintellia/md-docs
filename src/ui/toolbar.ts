@@ -291,10 +291,12 @@ function buildHelp(): HTMLElement {
       </table>
       <p class="help-note">On a phone or in a narrow window, history, theme and
          help sit behind ${ico(faEllipsisVertical)}.</p>
+      <section class="help-keys-section">
       <h2>Keyboard shortcuts</h2>
       <table class="help-keys">
         ${SHORTCUTS.map((s) => `<tr><td>${keysOf(s).map((k) => `<kbd>${formatKey(k)}</kbd>`).join(' ')}</td><td>${s.label}</td></tr>`).join('')}
       </table>
+      </section>
     </div>`;
 
   const close = (): void => {

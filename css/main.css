@@ -308,6 +308,11 @@ html, body {
   border-radius: 4px;
 }
 .help-keys td:first-child { width: 1%; padding-right: 24px; }
+/* A phone has no keyboard to press them on, and a browser cannot tell when one
+   is plugged in: on touch the help stays shorter. */
+@media (pointer: coarse) {
+  .help-keys-section { display: none; }
+}
 .help-card code {
   padding: 1px 5px;
   background: var(--code-bg);

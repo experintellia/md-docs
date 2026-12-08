@@ -781,3 +781,12 @@ test('a drag from the text into the space below keeps its selection', async ({ p
   await page.keyboard.insertText('!');
   await expect(page.locator('.cm-content')).not.toContainText('last');
 });
+
+test('the help lists keyboard shortcuts on a desktop, not on a phone', async ({ page, isMobile }) => {
+  if (isMobile) await page.locator('.md-tool-more').tap();
+  await page.getByRole('button', { name: 'Help & markdown syntax' }).click();
+  const section = page.locator('#help-overlay .help-keys');
+  await expect(page.getByRole('heading', { name: 'Keyboard shortcuts' })).toHaveCount(isMobile ? 0 : 1);
+  if (isMobile) await expect(section).toBeHidden();
+  else await expect(section).toContainText('Bold');
+});
