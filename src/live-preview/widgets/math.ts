@@ -197,7 +197,9 @@ export function forgetTypeset(): void {
 
 /** `render`, from the cache when this TeX was typeset before. */
 export function renderCached(k: Katex, el: HTMLElement, tex: string, displayMode = true): void {
-  const key = `${displayMode ? '$$' : '$'}${tex}`;
+  // A one-character prefix of its own per mode: '$$' and '$' would make
+  // display `a` and inline `$a` the same key.
+  const key = `${displayMode ? 'D' : 'I'}${tex}`;
   let done = cache.get(key);
   if (done) {
     cache.delete(key); // most recently used goes last
