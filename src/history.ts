@@ -280,19 +280,36 @@ export function setupHistory(real: typeof window.webxdc): History {
     },
   });
 
+  // The timeline, built forward as batches arrive and kept between reads.
+  // Every version's full text was kept before: hundreds of MB for a long-edited
+  // document. Now each version keeps only how it differs from the one before,
+  // and every CHECKPOINT-th its whole text, to rebuild the others from.
+  // ponytail: the doc lives as long as the page, as the panel does.
+  const timelineDoc = new Y.Doc();
+  const timeline: HistoryVersion[] = [];
+  const steps: Array<{ at: number; cut: number; insert: string }> = [];
+  const checkpoints: string[] = [];
+  let read = 0;
+  let prev = '';
+  const textOf = (index: number): string => {
+    const base = index - (index % CHECKPOINT);
+    let text = checkpoints[base / CHECKPOINT];
+    for (let i = base + 1; i <= index; i++) {
+      const { at, cut, insert } = steps[i];
+      text = text.slice(0, at) + insert + text.slice(at + cut);
+    }
+    return text;
+  };
+
   return {
     webxdc,
     versions: () => {
-      // One forward pass: apply each batch cumulatively into a single doc and
-      // snapshot the text after each — O(n) applies, not O(n²) per-row replays.
-      // ponytail: recomputed per call; the UI calls it once per render and reuses,
-      // and n is small. Cache against a dirty flag only if it ever shows up hot.
-      const doc = new Y.Doc();
-      const out: HistoryVersion[] = [];
-      let prev = '';
-      for (const r of records) {
+      // Forward from where the last read stopped: a batch is applied and
+      // diffed once, however often the panel reads the timeline.
+      for (; read < records.length; read++) {
+        const r = records[read];
         try {
-          Y.applyUpdateV2(doc, toUint8Array(r.blob));
+          Y.applyUpdateV2(timelineDoc, toUint8Array(r.blob));
         } catch {
           // A batch we cannot decode (truncated, or written by some other
           // app/format sharing the channel) skips its row rather than throwing
@@ -300,7 +317,7 @@ export function setupHistory(real: typeof window.webxdc): History {
           // listener, so one bad record would otherwise be permanent.
           continue;
         }
-        const text = doc.getText('codemirror').toString();
+        const text = timelineDoc.getText('codemirror').toString();
         if (text === prev) {
           // Consecutive no-op batches are dropped. One arriving after a re-sent
           // version is usually its author's own send, landing late: credit them.
@@ -308,18 +325,27 @@ export function setupHistory(real: typeof window.webxdc): History {
           // ponytail: any other no-op in that gap (typing then deleting within
           // one batch) takes the credit; check that it covers the re-sent
           // structs if a wrong name ever shows up.
-          const last = out[out.length - 1];
+          const last = timeline[timeline.length - 1];
           if (last?.resent && !r.resent && !r.restoredFrom) {
             Object.assign(last, { t: r.t, author: r.author, resent: undefined });
           }
           continue;
         }
-        const { added, removed } = charDiff(prev, text);
-        out.push({ t: r.t, author: r.author, text, added, removed, restoredFrom: r.restoredFrom, resent: r.resent });
+        const { p, s } = commonEnds(prev, text);
+        const index = timeline.length;
+        if (index % CHECKPOINT === 0) checkpoints.push(text);
+        // A copy, not a slice: V8 keeps a slice's whole parent string alive,
+        // which would be every version's full text again.
+        steps.push({ at: p, cut: prev.length - p - s, insert: copyString(text.slice(p, text.length - s)) });
+        const version = {
+          t: r.t, author: r.author, added: text.length - p - s, removed: prev.length - p - s,
+          restoredFrom: r.restoredFrom, resent: r.resent,
+        } as HistoryVersion;
+        Object.defineProperty(version, 'text', { enumerable: true, get: () => textOf(index) });
+        timeline.push(version);
         prev = text;
       }
-      doc.destroy();
-      return out;
+      return timeline.slice();
     },
     markRestore: (from) => { pendingRestore = from; },
     // Straight to the real sendUpdate: a re-send must not carry off a restore
@@ -338,17 +364,28 @@ export function setupHistory(real: typeof window.webxdc): History {
 // far-apart spots it covers the span of both — a slight over-count, acceptable
 // for ~10s batches whose edits are usually localized.
 // ponytail: upgrade to a real word/line diff only if multi-region batches matter.
+const BLOCK = 256;
+
 export function commonEnds(prev: string, next: string): { p: number; s: number } {
-  let p = 0;
   const min = Math.min(prev.length, next.length);
+  // A block at a time first: comparing two slices is a native compare, where a
+  // character at a time was most of a first read of a long timeline.
+  let p = 0;
+  while (p + BLOCK <= min && prev.slice(p, p + BLOCK) === next.slice(p, p + BLOCK)) p += BLOCK;
   while (p < min && prev[p] === next[p]) p++;
   let s = 0;
-  while (s < min - p && prev[prev.length - 1 - s] === next[next.length - 1 - s]) s++;
+  const pe = prev.length;
+  const ne = next.length;
+  while (s + BLOCK <= min - p && prev.slice(pe - s - BLOCK, pe - s) === next.slice(ne - s - BLOCK, ne - s)) s += BLOCK;
+  while (s < min - p && prev[pe - 1 - s] === next[ne - 1 - s]) s++;
   return { p, s };
 }
 
-// Added/removed character counts between two versions.
-function charDiff(prev: string, next: string): { added: number; removed: number } {
-  const { p, s } = commonEnds(prev, next);
-  return { removed: prev.length - p - s, added: next.length - p - s };
+// Versions between two whole texts kept (see setupHistory): rebuilding one
+// applies at most this many steps less one.
+const CHECKPOINT = 32;
+
+// A string that shares no memory with the one it came from.
+function copyString(text: string): string {
+  return text.length < 13 ? text : (JSON.parse(JSON.stringify(text)) as string);
 }
