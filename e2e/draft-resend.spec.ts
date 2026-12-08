@@ -114,7 +114,7 @@ test("a watcher's own edit on top of a lost one reaches others once the watcher 
 test("a watcher's own edit on top of a lost one reaches others while the watcher stays open", async ({ page, context }) => {
   await open(page, 'alice', losing('alice'));
   const bob = await context.newPage();
-  await bob.clock.install(); // the pass-on waits half a minute or so
+  await bob.clock.install(); // the pass-on waits a minute or two
   await open(bob, 'bob');
   await realtimeUp(bob);
   await write(page, 'hello');
@@ -129,7 +129,7 @@ test("a watcher's own edit on top of a lost one reaches others while the watcher
   await expect(editor(carol)).not.toContainText('world');
 
   // One check notes alice's text missing from the chat, the next passes it on.
-  await bob.clock.runFor(60_000);
+  await bob.clock.runFor(250_000);
   await expect(editor(carol)).toContainText('hello world'); // bob's cursor shows too
   expect(await chat(carol)).toEqual(['bob info summary', 'bob re-sent']);
 });

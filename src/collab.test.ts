@@ -625,3 +625,57 @@ test('our own edits are never passed on quietly, and typing alone starts no chec
   assert.ok(live.sent[0].info);
   localStorage.removeItem(DRAFT_KEY);
 });
+
+test('a gap in the chat that we cannot fill passes on nothing, and the checks stop', async () => {
+  // A chat-only device holds alice's batch after her lost one as pending. It
+  // has nothing to fill the gap with, so sending the pending part again helps
+  // no one, and did so every check for as long as the app was open.
+  localStorage.removeItem(DRAFT_KEY);
+  const live = liveWebxdc();
+  const collab = createCollab(undefined, () => 0);
+  await settle();
+  const alice = new Y.Doc();
+  const step = (edit: () => void): string => {
+    const sv = Y.encodeStateVector(alice);
+    edit();
+    return fromUint8Array(Y.encodeStateAsUpdateV2(alice, sv));
+  };
+  step(() => alice.getText(KEY).insert(0, 'X')); // lost
+  live.deliver(step(() => alice.getText(KEY).insert(1, 'ab')));
+  const dave = new Y.Doc();
+  dave.getText(KEY).insert(0, 'dave');
+  live.deliver(fromUint8Array(Y.encodeStateAsUpdateV2(dave))); // arms a check
+  await checks(10);
+
+  assert.equal(live.sent.length, 0, 'nothing passed on');
+  assert.equal(collab.ytext.toString(), 'dave');
+  localStorage.removeItem(DRAFT_KEY);
+});
+
+test('edits from others that arrived during the startup replay are checked once it ends', async () => {
+  localStorage.removeItem(DRAFT_KEY);
+  const sent: Sent[] = [];
+  let listener: ((u: { payload: object }) => void) | undefined;
+  let finish: () => void = () => {};
+  (window as unknown as { webxdc: unknown }).webxdc = {
+    selfAddr: 'bob@example.com',
+    selfName: 'Bob',
+    sendUpdate: (u: Sent) => { sent.push(u); listener?.({ payload: u.payload }); },
+    setUpdateListener: (cb: (u: { payload: object }) => void) => {
+      listener = cb;
+      return new Promise<void>((r) => { finish = r; }); // a slow replay
+    },
+  };
+  const collab = createCollab(undefined, () => 0);
+  const alice = new Y.Doc();
+  alice.getText(KEY).insert(0, 'hello'); // over realtime, during the replay; her send is lost
+  Y.applyUpdate(collab.ydoc, Y.encodeStateAsUpdate(alice), collab.ydoc.clientID);
+  finish();
+  await settle();
+  collab.ytext.insert(5, ' world');
+  collab.provider.syncToChatPeers();
+  await checks(4);
+
+  assert.equal(chatOnly(sent), 'hello world');
+  localStorage.removeItem(DRAFT_KEY);
+});

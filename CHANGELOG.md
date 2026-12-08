@@ -88,7 +88,7 @@ All notable changes to MD-Docs are documented here. This project adheres to
 - An edit built on someone else's edit whose send to the chat was lost no
   longer stays invisible to other devices until someone reopens the app. A
   device that holds the lost edit passes it on quietly, without claiming it,
-  once it has been missing from the chat for half a minute or so (#39).
+  once it has been missing from the chat for a minute or two (#39).
 - The history panel opens faster and holds far less memory on a long-edited
   document. It rebuilt every version from the first edit each time it opened,
   and again for each edit arriving while open, keeping every version's full

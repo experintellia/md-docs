@@ -70,9 +70,10 @@ export function titleFromMarkdown(line: string): string {
 }
 
 /** How long other people's edits may be missing from the chat before we pass
- *  them on: past their author's 10 s autosave plus delivery, jittered so that
- *  several open watchers don't all send. */
-const passOnDelay = (): number => 20_000 + Math.random() * 10_000;
+ *  them on: past their author's 10 s autosave plus chat delivery, which can
+ *  take a while by email, and jittered widely so that several open watchers
+ *  don't all send. Held for a whole interval first, so 1-2 minutes. */
+const passOnDelay = (): number => 60_000 + Math.random() * 60_000;
 
 /**
  * @param onDraftSave notified after every attempt to write the on-device crash
@@ -274,9 +275,11 @@ export function createCollab(
   // ponytail: a lost pure deletion has no clock to miss and isn't detected,
   // though any pass-on carries the full delete set along.
   let live = false;
-  void replayDone.then(() => { live = true; });
   let missing: Uint8Array | null = null;
   let checkTimer: ReturnType<typeof setTimeout> | undefined;
+  const arm = (): void => {
+    if (live && checkTimer === undefined) checkTimer = setTimeout(check, checkDelay());
+  };
   const hasStructs = (update: Uint8Array): boolean => Y.parseUpdateMetaV2(update).to.size > 0;
   const check = (): void => {
     checkTimer = undefined;
@@ -289,16 +292,28 @@ export function createCollab(
     const target = new Map(chat);
     const have = Y.decodeStateVector(Y.encodeStateVector(ydoc));
     for (const id of mine) target.set(id, Math.max(have.get(id) ?? 0, chat.get(id) ?? 0));
-    const now = Y.encodeStateAsUpdateV2(ydoc, Y.encodeStateVector(target));
+    let now = Y.encodeStateAsUpdateV2(ydoc, Y.encodeStateVector(target));
+    // The encoding also carries our pending edits: ones the chat delivered
+    // that wait on a gap in it. Of a client we hold no more of than the chat,
+    // they are the chat's own and can't fill the gap: sending them again
+    // helps no one, and would repeat every check.
+    const stuck = new Map<number, number>();
+    for (const client of Y.parseUpdateMetaV2(now).to.keys()) {
+      if ((have.get(client) ?? 0) <= (chat.get(client) ?? 0)) stuck.set(client, Number.MAX_SAFE_INTEGER);
+    }
+    if (stuck.size) now = Y.diffUpdateV2(now, Y.encodeStateVector(stuck));
     missing = hasStructs(now) ? now : null;
-    if (missing) checkTimer = setTimeout(check, checkDelay());
+    if (missing) arm();
   };
   ydoc.on('updateV2', (_u: Uint8Array, origin: unknown) => {
     // Our client ID as the origin: from the chat, realtime, or the draft.
-    // Not during the startup replay: that is all from the chat.
-    if (origin === ydoc.clientID && live && checkTimer === undefined) {
-      checkTimer = setTimeout(check, checkDelay());
-    }
+    if (origin === ydoc.clientID) arm();
+  });
+  // Not during the startup replay, which is all from the chat; but a realtime
+  // edit may have come in meanwhile, so one check once it ends.
+  void replayDone.then(() => {
+    live = true;
+    arm();
   });
 
   // ponytail: snapshots the full doc state as base64 on each save — fine for
