@@ -417,7 +417,53 @@ function highlightCaret(state: EditorState, range: SelectionRange): RangeChange 
 
 export const toggleHighlight = command((state, range) =>
   range.empty ? highlightCaret(state, range) : styleRange(state, range, '=='));
-export const toggleInlineCode = command((state, range) => wrapRange(state, range, '`'));
+/**
+ * Inline code on a selection: the fence is one backtick longer than the longest
+ * run of backticks inside, and padded with a space where the text starts or
+ * ends with a backtick (or with spaces on both sides, which markdown would
+ * strip). A selection inside such a fence of equal length on both sides is
+ * unwrapped again. A caret works as the other styles do.
+ */
+function codeRange(state: EditorState, range: SelectionRange): RangeChange {
+  if (range.empty) return wrapRange(state, range, '`');
+  const fenceAt = (pos: number, step: 1 | -1): { pad: boolean; fence: number } => {
+    let i = pos;
+    const pad = state.sliceDoc(...(step < 0 ? [i - 1, i] : [i, i + 1]) as [number, number]) === ' ';
+    if (pad) i += step;
+    let fence = 0;
+    while (state.sliceDoc(...(step < 0 ? [i - 1, i] : [i, i + 1]) as [number, number]) === '`') {
+      fence++;
+      i += step;
+    }
+    return { pad, fence };
+  };
+  const before = fenceAt(range.from, -1);
+  const after = fenceAt(range.to, 1);
+  if (before.fence > 0 && before.fence === after.fence && before.pad === after.pad) {
+    const outer = before.fence + (before.pad ? 1 : 0);
+    return {
+      changes: [
+        { from: range.from - outer, to: range.from },
+        { from: range.to, to: range.to + outer },
+      ],
+      range: EditorSelection.range(range.anchor - outer, range.head - outer),
+    };
+  }
+  const text = state.sliceDoc(range.from, range.to);
+  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((r) => r.length));
+  const pad = /^`|`$/.test(text) || (/^ /.test(text) && / $/.test(text) && /\S/.test(text)) ? ' ' : '';
+  const open = '`'.repeat(longest + 1) + pad;
+  const close = pad + '`'.repeat(longest + 1);
+  return {
+    changes: [
+      { from: range.from, insert: open },
+      { from: range.to, insert: close },
+    ],
+    range: EditorSelection.range(range.anchor + open.length, range.head + open.length),
+  };
+}
+
+export const toggleInlineCode = command(codeRange);
 
 /** Cycle the current line's heading level: none -> H1 -> H2 -> H3 -> none. */
 export const cycleHeading: Command = (view) => {

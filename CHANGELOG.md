@@ -81,6 +81,10 @@ All notable changes to MD-Docs are documented here. This project adheres to
   spans two lines, and a literal `**` right next to the selection (`a**,b**`)
   was taken into the new marker and lost when the style was removed. Escapes
   added for literal marker characters stay inside the selection.
+- Inline code on a selection that holds backticks itself (``a`b``) is fenced
+  with a longer run of backticks, and padded with spaces where the text starts
+  or ends with one, so it shows as one code span. Toggling it again removes
+  that fence.
 - The history panel opens faster and holds far less memory on a long-edited
   document. It rebuilt every version from the first edit each time it opened,
   and again for each edit arriving while open, keeping every version's full

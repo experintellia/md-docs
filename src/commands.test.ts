@@ -82,6 +82,20 @@ test('toggleItalic and toggleInlineCode use their markers', () => {
   assert.equal(run(toggleInlineCode, '`«ab»`').doc, 'ab');
 });
 
+test('inline code fences a selection that has backticks of its own', () => {
+  const code = (spec: string): string => show(run(toggleInlineCode, spec));
+  assert.equal(code('«a`b»'), '``«a`b»``');            // a longer fence than any run inside
+  assert.equal(code('«a``b»'), '```«a``b»```');
+  assert.equal(code('«`a`»'), '`` «`a`» ``');          // padded: a fence can't touch a backtick
+  assert.equal(code('« a »'), '` « a » `');          // padded: markdown would strip one space each side
+  // ...and the same selection unwraps again.
+  assert.equal(code('``«a`b»``'), '«a`b»');
+  assert.equal(code('`` «`a`» ``'), '«`a`»');
+  assert.equal(code('` « a » `'), '« a »');
+  // A fence of another length is not the selection's own.
+  assert.equal(code('``«a»`'), '```«a»``');
+});
+
 test('cycleHeading cycles none -> H1 -> H2 -> H3 -> none', () => {
   assert.equal(run(cycleHeading, 'hi|').doc, '# hi');
   assert.equal(run(cycleHeading, '# hi|').doc, '## hi');
