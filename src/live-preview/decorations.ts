@@ -49,6 +49,16 @@ const HIDDEN_MARKS = new Set([
 
 const hidden = Decoration.replace({});
 const bullet = Decoration.replace({ widget: new BulletWidget() });
+// A list item's indent and marker, boxed to the width its line hangs by.
+// Inclusive, or the box would close before a bullet or checkbox drawn at its
+// edge and leave the widget outside it.
+const listPrefix = Decoration.mark({ class: 'md-list-prefix', inclusive: true });
+// On the caret's line the box stops short of the space that ends the raw
+// marker. A browser composes (an IME, a phone keyboard's word in progress)
+// into the text just before the caret, and CodeMirror leaves it there until
+// the composition ends: with that space in the box, an item's first word was
+// typed inside it, set against the box's far edge.
+const listPrefixRaw = Decoration.mark({ class: 'md-list-prefix md-list-prefix-raw', inclusive: true });
 
 // A character decides a line's direction only if it is a letter or one of the
 // explicit direction marks. Digits and punctuation do not — and `\p{Script=…}`
@@ -162,6 +172,58 @@ function directionAt(state: EditorState, line: Line): 'ltr' | 'rtl' | null {
     if (!n.parent) return own;
   }
   return own;
+}
+
+// The list item a node sits in, if any.
+function itemAround(node: SyntaxNodeLike): SyntaxNodeLike | null {
+  let up = node.parent;
+  while (up && up.name !== 'ListItem') up = up.parent;
+  return up;
+}
+
+// The checkbox of a task item, if it is on the marker's line: `[ ]` opening a
+// later paragraph of the item is a task to the parser too, and not this.
+function taskMarker(state: EditorState, mark: SyntaxNodeLike): SyntaxNodeLike | null {
+  const task = mark.nextSibling?.name === 'Task' ? mark.nextSibling.getChild('TaskMarker') : null;
+  return task && task.to <= state.doc.lineAt(mark.from).to ? task : null;
+}
+
+/**
+ * How far in a list item's text starts, as a CSS sum of the stylesheet's own
+ * lengths (`.cm-line.md-list` in live-preview.css), so its wrapped lines can
+ * start there too. The text's own width cannot say: it is in a proportional
+ * font, and a bullet or a checkbox is drawn in place of the marker.
+ *
+ * An item starts under its parent's text, or as far in as its own indentation
+ * reaches if that is further: `  - item` under no parent, or under a `1. `
+ * that takes three spaces to nest in.
+ */
+function listHang(state: EditorState, item: SyntaxNodeLike): string {
+  // ponytail: the nearest 32 levels, in a loop. The stylesheet caps the hang
+  // long before that, and one line of a thousand `- ` nests as deep: summed
+  // level by level it overflowed the stack, in a style as long as the line.
+  const chain: SyntaxNodeLike[] = [];
+  for (let at: SyntaxNodeLike | null = item; at && chain.length < 32; at = itemAround(at)) chain.push(at);
+  let hang = '0px';
+  for (const at of chain.reverse()) {
+    const mark = at.getChild('ListMark');
+    if (!mark) continue;
+    // Up to the marker, not the item: a top-level item starts where its line
+    // does, before its indent.
+    const line = state.doc.lineAt(mark.from);
+    let indent = 0;
+    for (const ch of line.text.slice(0, mark.from - line.from)) {
+      if (ch === ' ' || ch === '\t') indent += ch === ' ' ? 1 : state.tabSize;
+    }
+    // A number keeps its digits; a task's checkbox stands in for its bullet.
+    const task = taskMarker(state, mark) !== null;
+    const own = [
+      mark.to - mark.from > 1 ? `${mark.to - mark.from} * var(--md-digit)` : task ? '' : 'var(--md-bullet)',
+      task ? 'var(--md-task)' : '',
+    ].filter(Boolean).join(' + ');
+    hang = `max(${hang}, ${indent} * var(--md-space)) + ${own}`;
+  }
+  return hang;
 }
 
 // One direction per line, not one per document: a note can mix an Arabic
@@ -372,6 +434,8 @@ export const linkClickHandler = EditorView.domEventHandlers({
 export function buildDecorations(view: EditorView): DecorationSet {
   const ranges: Range<Decoration>[] = [];
   const buttoned = new Set<number>();
+  // The list item whose text each line hangs under, by the line's start.
+  const hanging = new Map<number, SyntaxNodeLike>();
   const { state } = view;
   const doc = state.doc;
 
@@ -392,6 +456,16 @@ export function buildDecorations(view: EditorView): DecorationSet {
             }).range(node.from, node.to),
           );
         };
+
+        // --- Lists: wrapped lines hang under the item's text. Noted from the
+        //     item, not its marker: a line too long to draw whole is walked
+        //     in pieces, and most of them do not hold the marker. `- - text`
+        //     and `- > - text` open two items on one line; the last one's
+        //     text is the line's.
+        if (name === 'ListItem') {
+          const line = doc.lineAt(node.from);
+          if (line.to >= from) hanging.set(line.from, node.node);
+        }
 
         // --- Block-level: headings, blockquotes, fenced code -> line classes
         const hClass = headingClass(name);
@@ -622,6 +696,25 @@ export function buildDecorations(view: EditorView): DecorationSet {
         }
       },
     });
+  }
+
+  for (const [start, item] of hanging) {
+    const mark = item.getChild('ListMark');
+    if (!mark) continue;
+    let text = (taskMarker(state, mark) ?? mark).to;
+    if (doc.sliceString(text, text + 1) === ' ') text++;
+    const active = lineHasSelection(state, start);
+    const raw = active && text - 1 > start && doc.sliceString(text - 1, text) === ' ';
+    // A marker still waiting for its space takes the same box, or it would
+    // step aside as the space is typed.
+    const bare = active && text === doc.lineAt(start).to;
+    ranges.push(
+      Decoration.line({
+        class: 'md-list',
+        attributes: { style: `--md-hang: calc(${listHang(state, item)})` },
+      }).range(start),
+      raw ? listPrefixRaw.range(start, text - 1) : (bare ? listPrefixRaw : listPrefix).range(start, text),
+    );
   }
 
   // Direction on every visible line, read off the document text rather than
