@@ -943,7 +943,7 @@ interface Prev {
 }
 
 // Top-level blocks that cannot hold the widget a field draws, so it never reads
-// them. Anything a block can nest (quotes, lists, footnotes) is read.
+// them. Anything a block can nest (quotes, lists) is read.
 const LEAF = 'FencedCode|CodeBlock|HTMLBlock|HorizontalRule|LinkReference|CommentBlock|ProcessingInstructionBlock';
 const PROSE = 'Paragraph|ATXHeading\\d|SetextHeading\\d';
 const NO_TABLE = new RegExp(`^(?:${LEAF}|${PROSE}|MathBlock)$`);
@@ -986,6 +986,11 @@ function eachBlock(
   let c = 0; // the next changed range
   let shift = 0; // how far the changes before old block j moved it
   const skipped = new Map<string, boolean>();
+  // A cursor on block `at`, for the blocks that are built: stepped forward to
+  // one a few blocks on, as when select-all is collapsed and every block is
+  // built again, and moved by a search down the tree to one further away.
+  let cursor: ReturnType<SyntaxNodeLike['cursor']> | undefined;
+  let at = -1;
   for (let i = 0; i < blocks.name.length; i++) {
     const name = blocks.name[i];
     let skips = skipped.get(name);
@@ -1020,8 +1025,14 @@ function eachBlock(
     if (!mine) {
       blockFieldProbe.builds++;
       const out: Range<Decoration>[] = [];
-      const node = tree.topNode.childAfter(from);
-      if (node) build(node, out);
+      if (cursor && i > at && i - at <= 16) {
+        while (at < i && cursor.nextSibling()) at++;
+      }
+      if (!cursor || at !== i || cursor.from !== from) {
+        cursor = tree.topNode.childAfter(from)?.cursor();
+        at = i;
+      }
+      if (cursor) build(cursor.node, out);
       mine = out.length ? out.map((r) => [r.from - from, r.to - from, r.value] as const) : NONE;
     }
     if (!state.readOnly && !edited) made[i] = mine;
@@ -1231,6 +1242,8 @@ export function buildSvg(state: EditorState): DecorationSet {
 
 function svgWidgets(state: EditorState, prev?: Prev): BlockWidgets {
   return eachBlock(state, NOT_SVG, prev, (node, ranges) => {
+    // Checked here, not left to NOT_SVG: an indented code block can hold an `<svg>` too.
+    if (node.name !== 'HTMLBlock' && node.name !== 'Paragraph') return;
     // From the line's start: an indented `<svg>` would leave its indent
     // behind as a blank line above the image. Revealed from there too, as
     // that is where a tap on the image puts the caret.

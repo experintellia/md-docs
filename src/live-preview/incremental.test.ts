@@ -230,12 +230,12 @@ test('a keystroke or caret move builds only the blocks it touched', () => {
     state = state.update(spec).state;
     return blockFieldProbe.builds;
   };
-  const mid = state.doc.line(Math.floor(state.doc.lines / 2)).from;
+  const mid = doc.indexOf('Paragraph 500.');
   // The math and SVG fields read paragraphs (one may hold either); tables and
   // diagrams never do. The block holding the caret is built every time.
   assert.equal(builds({ selection: EditorSelection.cursor(mid) }), 4, 'caret from the first paragraph into another');
   assert.equal(builds({ changes: { from: mid, insert: 'x' }, selection: EditorSelection.cursor(mid + 1) }), 2, 'a keystroke');
-  const next = state.doc.lineAt(mid).to + 2;
+  const next = state.doc.toString().indexOf('Paragraph 501.');
   assert.equal(builds({ selection: EditorSelection.cursor(next) }), 4, 'caret to the next paragraph');
   assert.equal(builds({ changes: { from: 3, insert: 'y' } }), 4, 'a peer\'s keystroke far from the caret');
   assert.equal(builds({}), 0, 'nothing changed');
@@ -268,5 +268,96 @@ test('an edit in an indented SVG\'s indent moves the image with it', () => {
     ensureSyntaxTree(state, state.doc.length, 5000);
     state = state.update({}).state;
     sameAsFresh(state, `${JSON.stringify(change)} in ${JSON.stringify(doc.slice(0, 12))}`);
+  }
+});
+
+test('several changes in one transaction move a block by all of them', () => {
+  // Blocks of one length in a row: one moved by the wrong amount lands on its
+  // neighbour and shows that neighbour's widget. A peer's edits, so the caret
+  // stays where it was, in the first block or the last. Each case is off by
+  // one block (five characters) if the shift is summed over the changes,
+  // counts a deletion's length again, or is carried back to an earlier block.
+  const doc = `Intro paragraph with some words.\n\n${['$a$', '$b$', '$c$', '$d$', '$e$'].join('\n\n')}\n\ntail`;
+  for (const changes of [
+    [{ from: 6, insert: 'abcd ' }, { from: 16, insert: 'efgh ' }],
+    [{ from: 6, to: 11 }],
+    [{ from: 6, insert: 'abcd ' }, { from: 16, to: 21 }],
+    [{ from: 32, insert: '\n\n$z$' }, { from: 39, to: 44 }], // a block pasted, `$b$` cut
+  ]) {
+    for (const caret of [0, doc.length]) {
+      let state = create(doc);
+      state = state.update({ selection: EditorSelection.cursor(caret) }).state;
+      state = state.update({ changes }).state;
+      ensureSyntaxTree(state, state.doc.length, 5000);
+      state = state.update({}).state;
+      sameAsFresh(state, `${JSON.stringify(changes)}, the caret at ${caret}`);
+    }
+  }
+});
+
+test('the caret in an indented SVG\'s indent shows its source, as a tap on the image does', () => {
+  // The image starts at the line, so the caret anywhere in the indent touches
+  // it, though not the block: a block kept from before would still be an image.
+  const svg = '<svg width="4" height="4"><rect width="4" height="4"/></svg>';
+  for (const indent of [1, 2, 3]) {
+    let state = create(`para\n\n${' '.repeat(indent)}${svg}\n\ntail`);
+    state = state.update({ selection: EditorSelection.cursor(state.doc.length) }).state;
+    assert.equal(state.field(svgField).deco.size, 1, 'drawn while the caret is away');
+    for (let at = 6; at < 6 + indent; at++) {
+      const there = state.update({ selection: EditorSelection.cursor(at) }).state;
+      sameAsFresh(there, `caret at ${at}, indent ${indent}`);
+      assert.equal(there.field(svgField).deco.size, 0, `source at ${at}, indent ${indent}`);
+    }
+  }
+});
+
+test('a widget in an ordered list, a quote or a list item, and an SVG over several lines, are drawn', () => {
+  // Each is a top-level block the skip lists must let through. The fuzz's
+  // blocks hold none of them, so a skip list that dropped one went unnoticed.
+  const cases: Array<[string, StateField<BlockWidgets>]> = [
+    ['1. item\n\n   | t |\n   |---|\n   | $u$ |', tableField],
+    ['> ```mermaid\n> graph TD\n>   A --> B\n> ```', mermaidField],
+    ['- item\n\n  ```mermaid\n  graph TD\n    A --> B\n  ```', mermaidField],
+    ['1. item\n\n   ```mermaid\n   graph TD\n     A --> B\n   ```', mermaidField],
+    ['<svg width="2" height="2">\n<rect width="2" height="2"/>\n</svg>', svgField],
+  ];
+  for (const [block, field] of cases) {
+    const state = create(`para\n\n${block}\n\ntail`); // the caret in "para"
+    assert.equal(state.field(field).deco.size, 1, block);
+    sameAsFresh(state, block);
+  }
+});
+
+test('a list the first parse stopped in is built again once the parser goes on', () => {
+  // The editor parses the first few thousand characters up front and the rest
+  // later. The block it stops in ends early, then grows from the same start:
+  // what was built of it before must not be kept. The fuzz's documents are
+  // too short for that ever to happen.
+  const items = Array.from({ length: 300 }, (_, i) => `- item ${i} with $x_{${i}}$`).join('\n');
+  const doc = `${'Some paragraph text here.\n\n'.repeat(100)}${items}\n\nAfter.`;
+  let state = EditorState.create({
+    doc,
+    extensions: [
+      markdown({ base: markdownLanguage, extensions: [mathBlock, highlight, footnote] }),
+      FIELDS.map(([, field]) => field),
+    ],
+  });
+  assert.ok(syntaxTree(state).length < doc.length, 'the first tree stops short');
+  sameAsFresh(state, 'half parsed');
+  assert.ok(state.field(mathField).deco.size < 300);
+  ensureSyntaxTree(state, doc.length, 5000);
+  state = state.update({}).state;
+  sameAsFresh(state, 'parsed to the end');
+  assert.equal(state.field(mathField).deco.size, 300);
+});
+
+test('an SVG indented into a code block stays code, even read with every block', () => {
+  // Four spaces or a tab make it code. The SVG field's skip list was what kept
+  // it source, so the every-block build drew it and failed the fuzz falsely.
+  const svg = '<svg width="1" height="1"><rect width="1" height="1"/></svg>';
+  for (const indent of ['    ', '\t']) {
+    const state = create(`para\n\n${indent}${svg}\n\ntail`);
+    assert.equal(state.field(svgField).deco.size, 0);
+    sameAsFresh(state, JSON.stringify(indent));
   }
 });
