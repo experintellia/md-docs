@@ -87,6 +87,21 @@ All notable changes to MD-Docs are documented here. This project adheres to
 - A tap on a table opens its source wherever the table has moved to. After
   text was typed above it, the cursor went to where the table used to start
   and the table stayed closed.
+- A raw `<svg>` whose nested `<use>` would draw more than 10,000 shapes stays
+  source. A few KB of them froze every member's app whenever the block came
+  into view.
+- A peer's cursor colour must be a plain CSS colour, and its cursor and name
+  well-formed. A modified client could inject CSS through the colour and
+  cover the whole app, or crash the display of everyone's cursors.
+- A batch is quarantined only after the app died decoding it on two launches
+  in a row. Being swiped away or killed for memory during the startup replay
+  could quarantine a good batch, leaving the document empty or stale on that
+  device for good.
+- The unsent edits recovered on startup are compared with the document only
+  once the replay has finished, not after 10 s. A slow replay made edits the
+  chat already had go out again, some under your name with a notification.
+- An undo right after reopening no longer deletes the unsent edits recovered
+  from the device, for everyone.
 
 ## [0.5.0] - 2026-10-31
 
