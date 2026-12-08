@@ -58,14 +58,14 @@ function withClass(decos: Deco[], cls: string): Deco | undefined {
   return decos.find((d) => d.spec.class?.split(' ').includes(cls));
 }
 
-// The plain "hidden" markers are Decoration.replace({}): a replace deco whose
-// spec has neither a widget nor a class. It must also cover a range — line
-// decorations (the direction marker) are points, and would otherwise count as a
-// hidden marker on every line.
+// The plain "hidden" markers: marks with the `md-hidden` class, which the
+// stylesheet hides, or, on a line with nothing else, Decoration.replace({}),
+// a replace deco whose spec has neither a widget nor a class. Either must cover
+// a range: line decorations (the direction marker) are points.
+const byClass = (d: Deco): boolean => d.from < d.to && d.spec.class === 'md-hidden';
 function hiddenMarkers(decos: Deco[]): Deco[] {
-  return decos.filter(
-    (d) => d.from < d.to && d.spec.widget === undefined && d.spec.class === undefined,
-  );
+  return decos.filter((d) => byClass(d) || (d.from < d.to && d.spec.widget === undefined
+    && d.spec.class === undefined && !d.spec.attributes));
 }
 
 // The direction marker sitting on the line that starts at `from`.
@@ -87,6 +87,22 @@ test('headings get md-h1 / md-h2 / md-h3 line classes and hide HeaderMark', () =
     hiddenMarkers(decos).some((d) => d.from === 0 && d.to === 2),
     'HeaderMark + trailing space hidden',
   );
+});
+
+test('a line of nothing but hidden markup is replaced, not hidden, so it keeps its height', () => {
+  // CSS gives a line of only `display: none` text no line box: it would
+  // collapse to nothing. CodeMirror draws a replaced range a line tall.
+  for (const line of ['#', '# ', '>', '****', '[](x)', '====']) {
+    const doc = `top\n${line}\nend`;
+    const decos = decorate(doc, doc.length);
+    const replaced = decos.filter((d) => d.from >= 4 && d.to <= 4 + line.length && d.from < d.to
+      && d.spec.class === undefined && d.spec.widget === undefined && !d.spec.attributes);
+    assert.ok(replaced.length > 0, `${line}: replaced`);
+    assert.equal(decos.filter((d) => byClass(d) && d.from >= 4 && d.to <= 4 + line.length).length, 0, `${line}: not hidden by class`);
+  }
+  // Any text left showing holds the line open, so markers beside it are hidden.
+  const decos = decorate('top\n# Title\nend', 15);
+  assert.ok(decos.some((d) => byClass(d) && d.from === 4 && d.to === 6), 'beside text, hidden by class');
 });
 
 test('bold gets md-strong and hides its emphasis markers', () => {

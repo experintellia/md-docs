@@ -33,6 +33,10 @@ All notable changes to MD-Docs are documented here. This project adheres to
   with a ↩ back to the text.
 
 ### Changed
+- Scrolling through prose is smoother: hidden markup (`**`, `[`, `](url)`,
+  `## `…) is hidden by the stylesheet instead of being drawn as empty
+  placeholders, three elements each (about half the time frozen while
+  scrolling a long prose note on a phone-speed CPU).
 - A table too wide for the screen scrolls sideways instead of being squeezed
   to fit, where its words used to break mid-word into columns a few letters
   wide. A short cell stays on one line; a long one wraps, in a column that

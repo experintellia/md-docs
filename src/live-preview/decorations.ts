@@ -64,7 +64,13 @@ const HIDDEN_MARKS = new Set([
   'FootnoteMark',
 ]);
 
-const hidden = Decoration.replace({});
+// Hidden by the stylesheet (`.md-hidden`), not replaced: CodeMirror draws a
+// replaced range as an empty widget between two cursor-buffer images, three
+// elements for every `**`, `[` or `](url)`, and laying them out was most of the
+// time a screen of prose took to scroll in. The caret steps over them through
+// `hiddenAtoms` below, as it did over a replaced range.
+const hidden = Decoration.mark({ class: 'md-hidden' });
+const replaced = Decoration.replace({});
 const bullet = Decoration.replace({ widget: new BulletWidget() });
 // A list item's indent and marker, boxed to the width its line hangs by.
 // Inclusive, or the box would close before a bullet or checkbox drawn at its
@@ -831,6 +837,7 @@ export function buildDecorations(view: EditorView): DecorationSet {
     }
   }
 
+  keepBareLinesTall(ranges, doc);
   // Sort: decorations must be ordered by position (and start side).
   return Decoration.set(ranges, true);
 }
@@ -1089,9 +1096,12 @@ export const svgField = blockField(buildSvg);
 export const livePreviewPlugin = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
+    // Just the hidden markers, for `atomicRanges`.
+    hidden: DecorationSet;
 
     constructor(view: EditorView) {
       this.decorations = buildDecorations(view);
+      this.hidden = onlyHidden(this.decorations);
     }
 
     update(update: ViewUpdate): void {
@@ -1102,8 +1112,44 @@ export const livePreviewPlugin = ViewPlugin.fromClass(
         treeOrModeChanged(update.startState, update.state)
       ) {
         this.decorations = buildDecorations(update.view);
+        this.hidden = onlyHidden(this.decorations);
       }
     }
   },
-  { decorations: (v) => v.decorations },
+  {
+    decorations: (v) => v.decorations,
+    // Hidden text is still text to the caret: without this, a press of an
+    // arrow key on a line drawn with its markers hidden (read mode keeps them
+    // hidden under the caret) would step into one, where nothing can be drawn.
+    provide: (plugin) => EditorView.atomicRanges.of((view) => view.plugin(plugin)?.hidden ?? Decoration.none),
+  },
 );
+
+// CSS gives a line of nothing but `display: none` text no line box, so a bare
+// `#`, a lone `>` or a `****` rule would collapse to no height. Their markers
+// are replaced instead, which CodeMirror draws a line tall. They are few.
+function keepBareLinesTall(ranges: Range<Decoration>[], doc: Text): void {
+  const byLine = new Map<number, number[]>();
+  ranges.forEach((r, i) => {
+    if (r.value !== hidden) return;
+    const start = doc.lineAt(r.from).from;
+    let list = byLine.get(start);
+    if (!list) byLine.set(start, (list = []));
+    list.push(i);
+  });
+  for (const [start, list] of byLine) {
+    const line = doc.lineAt(start);
+    list.sort((a, b) => ranges[a]!.from - ranges[b]!.from);
+    let covered = line.from;
+    for (const i of list) {
+      if (ranges[i]!.from > covered) break;
+      covered = Math.max(covered, ranges[i]!.to);
+    }
+    if (covered < line.to) continue;
+    for (const i of list) ranges[i] = replaced.range(ranges[i]!.from, ranges[i]!.to);
+  }
+}
+
+function onlyHidden(set: DecorationSet): DecorationSet {
+  return set.update({ filter: (_from, _to, deco) => deco === hidden });
+}

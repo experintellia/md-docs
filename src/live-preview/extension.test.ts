@@ -50,6 +50,33 @@ test('livePreview reads direction per line and puts it on the rendered line', ()
   }
 });
 
+test('hidden markers cost no DOM of their own, and the caret steps over them', () => {
+  // As replaced ranges, each marker was an empty widget between two
+  // cursor-buffer images: three elements for every `**`, `[` or `](url)`, and
+  // most of what made a screen of prose slow to lay out.
+  const view = editor('first\n\nsome **bold** and a [link](https://e.com) here');
+  try {
+    const line = view.contentDOM.querySelectorAll('.cm-line')[2]!;
+    assert.equal(line.querySelectorAll('img').length, 0, 'no cursor buffers');
+    assert.equal(line.querySelectorAll('[contenteditable=false]').length, 0, 'no empty widgets');
+    assert.equal([...line.querySelectorAll('.md-hidden')].map((el) => el.textContent).join(''),
+      '****[](https://e.com)', 'the markers, kept in the text but hidden');
+    // Hidden text takes no part in caret motion: a line can show hidden while
+    // the caret is in it (read mode), and the caret must not vanish into one.
+    const from = view.state.doc.toString().indexOf('**');
+    const atoms = view.state.facet(EditorView.atomicRanges).map((f) => f(view));
+    const covers = (pos: number) => atoms.some((set) => {
+      let hit = false;
+      set.between(pos, pos, (a, b) => { if (a < pos && pos < b) hit = true; });
+      return hit;
+    });
+    assert.ok(covers(from + 1), 'inside the opening `**`');
+    assert.ok(!covers(from + 3), 'but not inside the bold word');
+  } finally {
+    view.destroy();
+  }
+});
+
 test('a table reaches the DOM as a table', () => {
   // The point of the widget: real rows and cells, so the columns line up
   // without the markdown being padded by hand, and a screen reader is handed a
