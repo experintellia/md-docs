@@ -92,6 +92,9 @@ function show(el: HTMLElement, d: Drawn): void {
     // Not the caret into the editor, as on the copy button; click, so Enter
     // and Space open it too.
     expand.addEventListener('mousedown', (event) => { event.preventDefault(); });
+    // Not again from a held Enter's repeats, which would click the × it
+    // focuses and then reopen.
+    expand.addEventListener('keydown', (e) => { if (e.repeat) e.preventDefault(); });
     expand.addEventListener('click', () => { fullScreen(d.svg); });
   } else {
     // Half-typed, unsupported or too big: the source stays up, the reason
@@ -110,6 +113,7 @@ function fullScreen(svg: string): void {
   const overlay = document.body.appendChild(document.createElement('div'));
   overlay.className = 'md-mermaid-full';
   overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
   overlay.setAttribute('aria-label', 'Diagram');
   const stage = overlay.appendChild(document.createElement('div'));
   stage.className = 'md-mermaid-stage';
@@ -144,6 +148,9 @@ function fullScreen(svg: string): void {
     return b ? { x: (a!.x + b.x) / 2, y: (a!.y + b.y) / 2, d: Math.hypot(a!.x - b.x, a!.y - b.y) } : { ...a!, d: 0 };
   };
   overlay.addEventListener('pointerdown', (e) => {
+    // The main button only: a right press can open a menu that eats its
+    // pointerup, and the diagram would then follow a released mouse.
+    if (e.button !== 0) return;
     if (e.target instanceof Element && e.target.closest('button')) return;
     overlay.setPointerCapture(e.pointerId);
     down.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -161,19 +168,32 @@ function fullScreen(svg: string): void {
   const up = (e: PointerEvent) => { down.delete(e.pointerId); };
   overlay.addEventListener('pointerup', up);
   overlay.addEventListener('pointercancel', up);
+  overlay.addEventListener('lostpointercapture', up);
 
   const release = trapFocus(overlay, close);
-  // On the document: a press on the diagram leaves focus on <body>.
+  // Not on the overlay: a press on the diagram leaves focus on <body>.
+  // Captured on window and stopped, ahead of the history screen's own Escape
+  // (its Rendered view draws diagrams too), which would close that as well.
   const onKey = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') done();
+    if (e.key !== 'Escape') return;
+    e.stopPropagation();
+    e.preventDefault();
+    done();
   };
   const done = () => {
-    document.removeEventListener('keydown', onKey);
+    if (!overlay.isConnected) return;
+    window.removeEventListener('keydown', onKey, true);
     overlay.remove();
     release();
   };
   close.addEventListener('click', done);
-  document.addEventListener('keydown', onKey);
+  // A tap soon after a pinch or drag can reach × without Chrome making it a
+  // click. preventDefault: no click then lands on the editor under it.
+  close.addEventListener('touchend', (e) => {
+    e.preventDefault();
+    done();
+  });
+  window.addEventListener('keydown', onKey, true);
 }
 
 /**

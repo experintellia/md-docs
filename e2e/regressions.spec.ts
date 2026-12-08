@@ -160,3 +160,23 @@ test('on a phone the status line clears the toolbar and tasks are big enough to 
     parseFloat(getComputedStyle(box).fontSize) / parseFloat(getComputedStyle(box.parentElement!).fontSize));
   expect(scale, 'checkbox is the desktop size').toBeGreaterThan(1.3);
 });
+
+test('Escape closes a full-screen diagram opened from history, and only that', async ({ page, isMobile }) => {
+  // The history screen's Rendered view draws diagrams too, and its own
+  // Escape handler on document closed it along with the diagram.
+  await open(page);
+  await write(page, '```mermaid\nflowchart LR\n  A --> B\n```\n\nafter');
+  await page.reload();
+  const more = page.getByRole('button', { name: 'More' });
+  if (await more.isVisible()) await press(more, isMobile);
+  await press(page.getByRole('button', { name: 'Document history' }), isMobile);
+  await press(page.locator('.hist-row').first(), isMobile);
+  await press(page.locator('#history-overlay .md-mermaid-expand'), isMobile);
+  await expect(page.locator('.md-mermaid-full')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.md-mermaid-full')).toHaveCount(0);
+  await expect(page.locator('#history-overlay')).toBeVisible();
+  // The next Escape is history's again.
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#history-overlay')).toBeHidden();
+});

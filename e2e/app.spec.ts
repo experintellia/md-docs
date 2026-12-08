@@ -302,8 +302,7 @@ test('a full-screen diagram pans with one finger and pinch-zooms with two', asyn
   expect((await transform())[0]! - x!).toBeCloseTo(-150, 0);
   // The page under it neither zoomed nor scrolled.
   expect(await page.evaluate(() => [visualViewport!.scale, scrollX, scrollY])).toEqual([1, 0, 0]);
-  // A tap straight after a gesture is no tap to Chrome; a person's is.
-  await page.waitForTimeout(300);
+  // At once: Chrome may not make a tap this soon after a gesture a click.
   await page.locator('.md-mermaid-close').tap();
   await expect(stage).toHaveCount(0);
 });

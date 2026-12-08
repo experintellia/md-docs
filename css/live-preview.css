@@ -404,7 +404,9 @@ html.dark {
 /* Out of the way until wanted where there is a pointer to hover with. */
 @media (hover: hover) {
   .md-mermaid-expand { opacity: 0; }
-  .md-mermaid:hover .md-mermaid-expand, .md-mermaid-expand:focus-visible { opacity: 1; }
+  .md-mermaid:hover .md-mermaid-expand { opacity: 1; }
+  /* Its own rule: Safari before 15.4 drops a whole list it can't parse. */
+  .md-mermaid-expand:focus-visible { opacity: 1; }
 }
 .md-mermaid-full {
   position: fixed;
