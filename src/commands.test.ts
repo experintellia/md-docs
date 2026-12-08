@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { EditorSelection, EditorState, Transaction, type Extension, type TransactionSpec } from '@codemirror/state';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
+import { ensureSyntaxTree } from '@codemirror/language';
 import { insertNewlineAndIndent } from '@codemirror/commands';
 import type { Command, EditorView } from '@codemirror/view';
 import {
@@ -373,6 +374,26 @@ test('toggling twice undoes the first toggle', () => {
 test('escapes added inside a selection stay inside it', () => {
   assert.equal(bold('«**»'), '**«\\*\\*»**');
   assert.equal(italic('x «*a» y'), 'x *«\\*a»* y');
+});
+
+test('bold on a select-all of a long document takes time in proportion to its length', () => {
+  // Each line holds a link, code, italic: nodes a run may not cross. Matching
+  // every run against every such node made this quadratic (4.6 s here).
+  const line = (i: number): string => `- **b${i}** [l](u) \`c\` *i* word`;
+  const doc = Array.from({ length: 20000 }, (_, i) => line(i)).join('\n');
+  let state = EditorState.create({ doc, selection: { anchor: 0, head: doc.length }, extensions: md });
+  ensureSyntaxTree(state, doc.length, 1e9); // the parse is not what is measured
+  const view = {
+    get state() { return state; },
+    dispatch(tr: Transaction) { state = tr.state; },
+  } as unknown as EditorView;
+  const start = performance.now();
+  toggleBold(view);
+  const ms = performance.now() - start;
+  const lines = state.doc.toString().split('\n');
+  assert.equal(lines[0], '- **b0 [l](u) `c` *i* word**');
+  assert.equal(lines[19999], '- **b19999 [l](u) `c` *i* word**');
+  assert.ok(ms < 1500, `took ${Math.round(ms)} ms`);
 });
 
 // Enter as the keymap runs it: ours first, then defaultKeymap's plain newline

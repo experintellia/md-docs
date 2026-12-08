@@ -263,11 +263,28 @@ function styleRange(state: EditorState, range: SelectionRange, marker: string): 
   }
   // A run that crosses the edge of such a node would not nest: split it into
   // the part inside the node and the part outside.
+  // Only nodes that start within the longest node's length before a run can
+  // reach it, so each run looks at those few (sorted by start), not at all.
+  others.sort((x, y) => x.from - y.from);
+  let reach = 0;
+  for (const c of others) reach = Math.max(reach, c.to - c.from);
+  const crossing = (s: Span): (typeof others)[number] | undefined => {
+    let i = 0;
+    for (let hi = others.length; i < hi;) {
+      const mid = (i + hi) >> 1;
+      if (others[mid].from < s.from - reach) i = mid + 1;
+      else hi = mid;
+    }
+    for (; i < others.length && others[i].from < s.to; i++) {
+      const c = others[i];
+      if (s.from < c.to && !(s.from <= c.from && c.to <= s.to) && !(c.inner.from <= s.from && s.to <= c.inner.to)) return c;
+    }
+    return undefined;
+  };
   for (let split = true; split;) {
     split = false;
     styled = styled.flatMap((s) => {
-      const o = others.find((c) => s.from < c.to && c.from < s.to
-        && !(s.from <= c.from && c.to <= s.to) && !(c.inner.from <= s.from && s.to <= c.inner.to));
+      const o = crossing(s);
       if (!o) return [s];
       split = true;
       return [...minus([s], o), { from: Math.max(s.from, o.inner.from), to: Math.min(s.to, o.inner.to) }]
