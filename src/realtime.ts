@@ -4,6 +4,8 @@ import {
   applyAwarenessUpdate,
   type Awareness,
 } from 'y-protocols/awareness';
+import * as decoding from 'lib0/decoding';
+import * as encoding from 'lib0/encoding';
 
 const DOC = 0;
 const AWARENESS = 1;
@@ -58,7 +60,7 @@ export function connectRealtime(ydoc: Y.Doc, awareness: Awareness): void {
     // document" notification the moment a peer opens the app or types.
     try {
       if (data[0] === DOC) Y.applyUpdate(ydoc, body, ydoc.clientID);
-      else applyAwarenessUpdate(awareness, body, channel);
+      else applyAwarenessUpdate(awareness, cleanAwarenessUpdate(body), channel);
     } catch (err) {
       // Unauthenticated peer bytes: a truncated or foreign frame throws out of
       // the decoder. Drop it — the durable persistent channel still carries the
@@ -90,4 +92,62 @@ export function connectRealtime(ydoc: Y.Doc, awareness: Awareness): void {
   // handshake — fine for small docs / few peers; switch to syncProtocol if an
   // O(peers) full-state storm starts to hurt.
   channel.send(frame(DOC, Y.encodeStateAsUpdate(ydoc)));
+}
+
+// A colour as CSS writes one, and nothing else: no `;`, `:` or letters past a
+// function name, which is what would turn a value into more declarations.
+const COLOR = /^(#[0-9a-f]{3,8}|(rgb|hsl)a?\([\d.%\s,/+-]*\))$/i;
+const isInt = (v: unknown): boolean => Number.isInteger(v);
+// An ID of a Yjs item as JSON: absent, or a {client, clock} pair of integers.
+const isId = (v: unknown): boolean =>
+  v == null || (typeof v === 'object' && isInt((v as { client?: unknown }).client) && isInt((v as { clock?: unknown }).clock));
+// Y.RelativePosition as y-codemirror sends it (relativePositionToJSON).
+const isRelPos = (v: unknown): boolean => {
+  if (typeof v !== 'object' || v === null) return false;
+  const p = v as Record<string, unknown>;
+  return isId(p.type) && isId(p.item)
+    && (p.tname == null || typeof p.tname === 'string')
+    && (p.assoc == null || isInt(p.assoc));
+};
+
+/**
+ * A peer's awareness state with anything a modified client could misuse taken
+ * out. Awareness is unauthenticated peer JSON, and y-codemirror trusts it:
+ * `user.color` and `colorLight` go into a style attribute as they are (CSS
+ * injection: a peer could cover the whole app), and a cursor of the wrong
+ * shape throws in the remote-selections plugin, which CodeMirror then turns
+ * off for the session. What is dropped falls back to y-codemirror's defaults.
+ */
+export function cleanAwarenessState(state: unknown): unknown {
+  if (typeof state !== 'object' || state === null) return state;
+  const out = { ...(state as Record<string, unknown>) };
+  if (out.user !== undefined) {
+    const user = typeof out.user === 'object' && out.user !== null ? { ...(out.user as Record<string, unknown>) } : {};
+    for (const key of ['color', 'colorLight']) {
+      if (key in user && !(typeof user[key] === 'string' && COLOR.test(user[key] as string))) delete user[key];
+    }
+    if ('name' in user && typeof user.name !== 'string') delete user.name;
+    out.user = user;
+  }
+  if (out.cursor != null) {
+    const c = out.cursor as { anchor?: unknown; head?: unknown };
+    if (typeof c !== 'object' || !isRelPos(c.anchor) || !isRelPos(c.head)) delete out.cursor;
+  }
+  return out;
+}
+
+// An awareness update (y-protocols' encoding) with every state cleaned. Throws
+// on bytes that don't decode, as applyAwarenessUpdate itself would.
+function cleanAwarenessUpdate(update: Uint8Array): Uint8Array {
+  const decoder = decoding.createDecoder(update);
+  const encoder = encoding.createEncoder();
+  const count = decoding.readVarUint(decoder);
+  encoding.writeVarUint(encoder, count);
+  for (let i = 0; i < count; i++) {
+    encoding.writeVarUint(encoder, decoding.readVarUint(decoder)); // clientID
+    encoding.writeVarUint(encoder, decoding.readVarUint(decoder)); // clock
+    const state = JSON.parse(decoding.readVarString(decoder)) as unknown;
+    encoding.writeVarString(encoder, JSON.stringify(cleanAwarenessState(state)));
+  }
+  return encoding.toUint8Array(encoder);
 }
