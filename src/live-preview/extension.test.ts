@@ -115,7 +115,7 @@ test('a table past the first parse chunk renders without being touched', () => {
     // Let the background parse land, then look without touching the editor.
     ensureSyntaxTree(view.state, view.state.doc.length, 5000);
     view.dispatch({});
-    assert.ok(view.state.field(tableField).size > 0, 'the table is rendered');
+    assert.ok(view.state.field(tableField).deco.size > 0, 'the table is rendered');
   } finally {
     view.destroy();
   }

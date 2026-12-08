@@ -44,7 +44,7 @@ function intoBlock(forward: boolean) {
     const hi = Math.max(sel.head, moved.head);
     let target = -1;
     for (const field of [mathField, mermaidField, tableField, svgField]) {
-      view.state.field(field).between(lo, hi, (from, to, deco) => {
+      view.state.field(field).deco.between(lo, hi, (from, to, deco) => {
         if (!deco.spec.block) return;
         // The edge the caret meets first must lie past it and within the
         // move. The far edge may end the move: a block at the document's end,

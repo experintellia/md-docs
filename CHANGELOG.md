@@ -73,6 +73,11 @@ All notable changes to MD-Docs are documented here. This project adheres to
   progress bar shows; after 10 seconds the document appears regardless.
 
 ### Fixed
+- Typing and moving the caret in a long document is quicker. Every keystroke
+  and caret move rebuilt every table, formula, diagram and SVG in the
+  document; now only the ones an edit or the caret touched are. On a
+  phone-speed CPU, in a 232 KB document, a keystroke went from about 120 ms
+  to 85 ms and an arrow key from 80 ms to 45 ms.
 - Scrolling back over formulas no longer typesets them again: each formula's
   output is kept and copied, which takes about a fifth off the work of
   scrolling through a math-heavy note.
