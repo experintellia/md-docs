@@ -839,7 +839,7 @@ export function buildDecorations(view: EditorView): DecorationSet {
   }
 
   // Sort: decorations must be ordered by position (and start side).
-  return Decoration.set(replaceAtLineEnds(ranges, doc), true);
+  return Decoration.set(replaceAtLineEnds(ranges, state), true);
 }
 
 /**
@@ -1132,6 +1132,9 @@ export const livePreviewPlugin = ViewPlugin.fromClass(
       const sel = view.state.selection;
       if (sel.ranges.length > 1 || !sel.main.empty) return;
       const pos = sel.main.head;
+      // Only just after a word: past a space the caret is in the gap before
+      // a formatted word, or at the end of a row that wrapped before it.
+      if (pos === 0 || /\s/.test(view.state.doc.sliceString(pos - 1, pos))) return;
       if (directionAt(view.state, view.state.doc.lineAt(pos)) === 'rtl') return;
       // The run of hidden markup that starts at the caret, as it was drawn.
       let end = -1;
@@ -1141,20 +1144,27 @@ export const livePreviewPlugin = ViewPlugin.fromClass(
         return undefined;
       });
       if (end <= pos) return;
-      if (touch.caret === undefined || touch.x <= touch.caret) return;
-      // Not from within this update.
+      // Only the caret this touch put down, on either side of the hidden run,
+      // which are drawn at one place: a tap on a footnote reference moves it
+      // elsewhere, on purpose.
+      if (touch.pos !== pos && touch.pos !== end) return;
+      if (touch.x <= touch.caret) return;
+      // Not from within this update. A peer's edit in between would move the
+      // positions, so then leave the caret be.
+      const doc = view.state.doc;
       setTimeout(() => {
-        if (view.state.selection.main.head !== pos || !view.state.selection.main.empty) return;
+        if (view.state.doc !== doc || view.state.selection.main.head !== pos || !view.state.selection.main.empty) return;
         view.dispatch({ selection: { anchor: end }, userEvent: 'select.pointer' });
       });
     }
   },
   {
     eventObservers: {
-      touchstart(this: { touch: Touched | null }, event: TouchEvent) {
+      touchstart(this: { touch: Touched | null; hidden: DecorationSet }, event: TouchEvent, view: EditorView) {
         const t = event.touches[0];
-        this.touch = t && event.touches.length === 1
-          ? { x: t.clientX, at: Date.now(), caret: caretX(t.clientX, t.clientY) }
+        // Nothing hidden in view, nothing to correct: no layout read.
+        this.touch = t && event.touches.length === 1 && this.hidden.size
+          ? caretAt(view, t.clientX, t.clientY)
           : null;
       },
     },
@@ -1175,9 +1185,15 @@ export const livePreviewPlugin = ViewPlugin.fromClass(
 // which CodeMirror draws with a place for the caret, as before. Markers inside
 // a line, most of them, stay plain text that the stylesheet hides.
 //
+// The same holds for a selection's ends in read mode, which keeps the markup
+// hidden under the selection: the selection is drawn from those coordinates
+// too, and was drawn nowhere, or over the whole page.
+//
 // A hidden range that runs over a line break (a link title may) is cut at it
 // first: a replaced range must not hold one.
-function replaceAtLineEnds(ranges: Range<Decoration>[], doc: Text): Range<Decoration>[] {
+function replaceAtLineEnds(ranges: Range<Decoration>[], state: EditorState): Range<Decoration>[] {
+  const doc = state.doc;
+  const ends = state.readOnly ? state.selection.ranges.flatMap((r) => [r.from, r.to]) : [];
   const out: Range<Decoration>[] = [];
   // Hidden pieces, each within one line, by the line's start.
   const byLine = new Map<number, Range<Decoration>[]>();
@@ -1206,7 +1222,8 @@ function replaceAtLineEnds(ranges: Range<Decoration>[], doc: Text): Range<Decora
       let j = i + 1;
       let to = list[i]!.to;
       while (j < list.length && list[j]!.from <= to) to = Math.max(to, list[j++]!.to);
-      const edge = list[i]!.from === line.from || to === line.to;
+      const from = list[i]!.from;
+      const edge = from === line.from || to === line.to || ends.some((pos) => pos >= from && pos <= to);
       for (let k = i; k < j; k++) out.push(edge ? replaced.range(list[k]!.from, list[k]!.to) : list[k]!);
       i = j;
     }
@@ -1214,24 +1231,34 @@ function replaceAtLineEnds(ranges: Range<Decoration>[], doc: Text): Range<Decora
   return out;
 }
 
-// The last touch: where it went down, when, and where the browser draws the
-// caret it puts there, while the markup around it is still hidden.
-interface Touched { x: number; at: number; caret: number | undefined }
+// The last touch: where it went down, when, and the caret the browser puts
+// there, its position and where it draws it, while the markup around it is
+// still hidden.
+interface Touched { x: number; at: number; pos: number; caret: number }
 
-function caretX(x: number, y: number): number | undefined {
+function caretAt(view: EditorView, x: number, y: number): Touched | null {
   const doc = document as Document & { caretRangeFromPoint?: (x: number, y: number) => globalThis.Range | null };
-  let range: globalThis.Range | null | undefined;
+  let node: Node | undefined;
+  let offset = 0;
   if (doc.caretPositionFromPoint) {
     const at = doc.caretPositionFromPoint(x, y);
-    if (at) {
-      range = document.createRange();
-      range.setStart(at.offsetNode, at.offset);
-    }
+    if (at) ({ offsetNode: node, offset } = at);
   } else {
-    range = doc.caretRangeFromPoint?.(x, y);
+    const range = doc.caretRangeFromPoint?.(x, y);
+    if (range) ({ startContainer: node, startOffset: offset } = range);
   }
-  const rect = range?.getClientRects()[0] ?? range?.getBoundingClientRect();
-  return rect && (rect.width || rect.height) ? rect.left : undefined;
+  if (!node || !view.contentDOM.contains(node) || node.nodeType !== Node.TEXT_NODE) return null;
+  // A character beside the caret, measured: a collapsed range has no box in
+  // every engine. The one before it, or at a text's start the one after.
+  const text = node as globalThis.Text;
+  const before = offset > 0;
+  if (!before && !text.length) return null;
+  const range = document.createRange();
+  range.setStart(text, before ? offset - 1 : offset);
+  range.setEnd(text, before ? offset : offset + 1);
+  const rect = range.getBoundingClientRect();
+  if (!rect.width && !rect.height) return null;
+  return { x, at: Date.now(), pos: view.posAtDOM(text, offset), caret: before ? rect.right : rect.left };
 }
 
 function onlyHidden(set: DecorationSet): DecorationSet {

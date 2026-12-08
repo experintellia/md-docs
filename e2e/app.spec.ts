@@ -744,6 +744,63 @@ for (const [line, word, edge, typed] of [
   });
 }
 
+test('in read mode a selection that ends at a formatted word is drawn where it is', async ({ page, isMobile }) => {
+  // Read mode keeps the markup hidden under the selection, and CodeMirror has
+  // no coordinates beside hidden text to draw a selection's ends from.
+  test.skip(isMobile, 'a mouse drag');
+  await page.keyboard.insertText('first line\naa **bold** cc [link](http://e.com) dd\nthird ==hl== line\nend');
+  await page.getByRole('button', { name: 'Toggle read / edit mode' }).click();
+  const edge = (word: string, side: 'left' | 'right') => page.evaluate(([word, side]) => {
+    const walk = document.createTreeWalker(document.querySelector('.cm-content')!, NodeFilter.SHOW_TEXT);
+    for (let node = walk.nextNode() as Text | null; node; node = walk.nextNode() as Text | null) {
+      const i = node.data.indexOf(word);
+      if (i < 0 || node.parentElement!.closest('.md-hidden')) continue;
+      const range = document.createRange();
+      range.setStart(node, i);
+      range.setEnd(node, i + word.length);
+      const r = range.getBoundingClientRect();
+      return { x: side === 'right' ? r.right + 1 : r.left - 1, y: (r.top + r.bottom) / 2 };
+    }
+    throw new Error(word);
+  }, [word, side] as const);
+  for (const [from, to] of [
+    [['aa', 'left'], ['bold', 'right']],
+    [['bold', 'left'], ['dd', 'right']],
+    [['first', 'left'], ['hl', 'right']],
+  ] as const) {
+    const a = await edge(from[0], from[1]);
+    const b = await edge(to[0], to[1]);
+    await page.mouse.move(a.x, a.y);
+    await page.mouse.down();
+    await page.mouse.move(b.x, b.y, { steps: 5 });
+    await page.mouse.up();
+    const rects = await page.locator('.cm-selectionBackground').evaluateAll((els) => els.map((el) => {
+      const r = el.getBoundingClientRect();
+      return { top: r.top, height: r.height };
+    }));
+    expect(rects.length, `${from[0]} to ${to[0]}`).toBeGreaterThan(0);
+    for (const r of rects) expect(r.height, `${from[0]} to ${to[0]}`).toBeLessThan(100);
+  }
+});
+
+test('a tap in the blank end of a wrapped row stays out of the formatted word below it', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'touch');
+  await page.keyboard.insertText(`top\na a a **${'boldword'.repeat(8)}** tail\nend`);
+  const at = await page.evaluate(() => {
+    const line = document.querySelectorAll('.cm-content > .cm-line')[1]!;
+    const first = line.firstChild!;
+    const range = document.createRange();
+    range.setStart(first, 0);
+    range.setEnd(first, 1);
+    const row = range.getBoundingClientRect();
+    return { x: line.getBoundingClientRect().right - 8, y: (row.top + row.bottom) / 2 };
+  });
+  await page.touchscreen.tap(at.x, at.y);
+  await page.waitForTimeout(400);
+  await page.keyboard.insertText('Z');
+  await expect(page.locator('.cm-line').nth(1)).toContainText('a a a Z**');
+});
+
 test('ArrowDown through a $$ block keeps the column it came from', async ({ page, isMobile }) => {
   test.skip(isMobile, 'no hardware keyboard');
   await page.keyboard.insertText('0123456789\n\n$$\na^2\n$$\n\n0123456789');
