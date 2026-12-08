@@ -171,15 +171,50 @@ export class MathWidget extends WidgetType {
   }
 }
 
+// Typeset output by its TeX. CodeMirror drops a widget's DOM once it scrolls
+// out of the viewport and asks for it again when it comes back, so without
+// this every scroll through a page of formulas typeset them all again: 3.3 s
+// of blocking work per pass over a math-heavy note on a phone-speed CPU, the
+// second pass as slow as the first. A copy of a cached result is cheap.
+//
+// The output depends on the TeX and the mode alone: macros cannot be defined
+// (see DEFINERS), so one formula cannot change how another renders.
+//
+// ponytail: bounded by count, oldest out first. A formula's DOM is a few KB,
+// so the bound is a few MB at most; size it by bytes if formulas get huge.
+const CACHE_MAX = 500;
+const cache = new Map<string, HTMLElement>();
+
+/** Empty the cache. For tests that count how much TeX gets typeset. */
+export function forgetTypeset(): void {
+  cache.clear();
+}
+
+/** `render`, from the cache when this TeX was typeset before. */
+export function renderCached(k: Katex, el: HTMLElement, tex: string, displayMode = true): void {
+  const key = `${displayMode ? '$$' : '$'}${tex}`;
+  let done = cache.get(key);
+  if (done) {
+    cache.delete(key); // most recently used goes last
+  } else {
+    done = document.createElement('span');
+    render(k, done, tex, displayMode);
+    if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value!);
+  }
+  cache.set(key, done);
+  el.replaceChildren(...[...done.childNodes].map((node) => node.cloneNode(true)));
+  if (done.title) el.title = done.title;
+}
+
 /** Typeset `tex` into `el`, now if KaTeX is loaded, else once it is. */
 export function typeset(view: EditorView, el: HTMLElement, tex: string, display: boolean): void {
   if (katex) {
-    render(katex, el, tex, display);
+    renderCached(katex, el, tex, display);
     return;
   }
   el.textContent = tex;
   loadKatex().then((k) => {
-    render(k, el, tex, display);
+    renderCached(k, el, tex, display);
     // It just changed size under CodeMirror's feet.
     if (el.isConnected) view.requestMeasure();
   }, () => { /* the source stays up */ });

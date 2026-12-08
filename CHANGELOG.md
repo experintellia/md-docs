@@ -58,6 +58,9 @@ All notable changes to MD-Docs are documented here. This project adheres to
   progress bar shows; after 10 seconds the document appears regardless.
 
 ### Fixed
+- Scrolling back over formulas no longer typesets them again: each formula's
+  output is kept and copied, which takes about a fifth off the work of
+  scrolling through a math-heavy note.
 - Clicking a link no longer closes the app on Delta Chat Desktop. y-webxdc
   answered the `beforeunload` that Desktop fires for its "Open link?" dialog
   by closing the window itself; that listener is no longer registered, and
