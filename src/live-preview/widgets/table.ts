@@ -1,4 +1,5 @@
 import { type EditorView, WidgetType } from '@codemirror/view';
+import { followFootnote } from './footnote.ts';
 import { MAX_TEX, mathCost, typeset } from './math.ts';
 
 /** A run of cell text, carrying the class the live preview paints it with. */
@@ -9,6 +10,8 @@ export interface Segment {
   href?: string;
   /** Set on math (`$x$`, `$$x$$`): the TeX, typeset in place of `text`. */
   math?: { tex: string; display: boolean };
+  /** Set on a footnote reference: what a tap on it follows (see jumpToFootnote). */
+  fn?: { label: string | null; n: number | null };
 }
 
 export interface TableSpec {
@@ -20,6 +23,9 @@ export interface TableSpec {
   dir: 'ltr' | 'rtl' | null;
   /** The markdown this was built from — the widget's identity. */
   source: string;
+  /** The footnote numbers its cells show in read mode, which the source alone
+   *  does not decide: a reference above the table renumbers them. */
+  notes?: string;
 }
 
 /**
@@ -39,7 +45,8 @@ export class TableWidget extends WidgetType {
   }
 
   override eq(other: TableWidget): boolean {
-    return other.spec.source === this.spec.source && other.spec.dir === this.spec.dir;
+    return other.spec.source === this.spec.source && other.spec.dir === this.spec.dir
+      && other.spec.notes === this.spec.notes;
   }
 
   override toDOM(view: EditorView): HTMLElement {
@@ -57,11 +64,16 @@ export class TableWidget extends WidgetType {
     // fall back on, so put the caret in the source here — except on a link,
     // which has its own job.
     wrap.addEventListener('mousedown', (event) => {
-      if ((event.target as Element | null)?.closest('a')) return;
+      const target = event.target as Element | null;
+      if (target?.closest('a')) return;
       // Nor on the scrollbar of a table too wide for the screen: that scrolls
       // it, as on a wide formula (math.ts).
       const scrollbar = wrap.scrollWidth > wrap.clientWidth && event.offsetY >= wrap.clientHeight;
       if (event.target === wrap && scrollbar) return;
+      if (followFootnote(view, target)) {
+        event.preventDefault();
+        return;
+      }
       event.preventDefault();
       // Asked of the DOM, as math.ts does, not remembered: text typed above
       // moves the table, and this element outlives the widget that built it.
@@ -105,7 +117,7 @@ export class TableWidget extends WidgetType {
       const length = segments.reduce(
         (sum, segment) => sum + (segment.math ? 0 : segment.text.replace(WIDE, 'xx').length), 0);
       if (length > 20) cell.className = 'md-table-prose';
-      for (const segment of segments) cell.append(node(segment, view, budget));
+      for (const segment of segments) cell.append(segmentNode(segment, view, budget));
     });
     return tr;
   }
@@ -115,7 +127,8 @@ export class TableWidget extends WidgetType {
 // and Korean, and their full-width punctuation and forms.
 const WIDE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\u3000-\u303f\uff00-\uff60]/gu;
 
-function node(segment: Segment, view: EditorView, budget: { left: number }): Node {
+/** A segment as the DOM shows it, in a table cell or the footnote list. */
+export function segmentNode(segment: Segment, view: EditorView, budget: { left: number }): Node {
   if (segment.math && mathCost(segment.math.tex) <= budget.left) {
     budget.left -= mathCost(segment.math.tex);
     const { tex, display } = segment.math;
@@ -128,9 +141,11 @@ function node(segment: Segment, view: EditorView, budget: { left: number }): Nod
   if (segment.href === undefined && segment.cls === undefined) {
     return document.createTextNode(segment.text);
   }
-  const el = document.createElement(segment.href === undefined ? 'span' : 'a');
+  const el = document.createElement(segment.href !== undefined ? 'a' : segment.fn ? 'sup' : 'span');
   el.className = segment.cls ?? '';
   el.textContent = segment.text;
+  if (segment.fn?.label != null) el.dataset.fnLabel = segment.fn.label;
+  if (segment.fn?.n != null) el.dataset.fnN = String(segment.fn.n);
   if (segment.href !== undefined) {
     // A real href, so the link is focusable and a screen reader announces it.
     (el as HTMLAnchorElement).href = segment.href;
