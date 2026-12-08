@@ -83,6 +83,11 @@ export function render(k: Katex, el: HTMLElement, tex: string, displayMode = tru
       // and a size given in the TeX (`\rule{500em}{500em}`) is capped at 50em.
       // A negative one is not: the stylesheet caps the formula's height.
       maxSize: 50,
+      // HTML only. By default KaTeX adds a MathML copy for screen readers,
+      // hidden but still styled and laid out: a quarter of the time spent
+      // scrolling past math, and of the freezes it causes. The label below
+      // speaks for the formula instead.
+      output: 'html',
       // Fresh per render: KaTeX writes into this object.
       macros: Object.fromEntries(DEFINERS.map((name) => [name, () => {
         throw new k.ParseError(`${name} is off: a shared note cannot define macros`);
@@ -94,21 +99,26 @@ export function render(k: Katex, el: HTMLElement, tex: string, displayMode = tru
     return;
   }
   const html = out.querySelector('.katex-html');
-  const mathml = out.querySelector('.katex-mathml');
-  if ((html && treeDepth(html) > MAX_HTML_DEPTH) || (mathml && treeDepth(mathml) > MAX_MATHML_DEPTH)) {
+  if (html && treeDepth(html) > MAX_HTML_DEPTH) {
     el.textContent = tex;
     el.title = 'Nested too deeply to typeset';
     return;
   }
   el.replaceChildren(...out.childNodes);
+  // A parse error is drawn as its source, which reads as it is.
+  if (el.querySelector('.katex-error')) return;
+  // What KaTeX draws is aria-hidden, so a screen reader reads this: the TeX,
+  // which is what the author typed.
+  el.setAttribute('role', 'math');
+  el.setAttribute('aria-label', tex);
 }
 
-// What KaTeX builds can nest deeper than the TeX shows: each `\color` or
-// `\displaystyle` opens a group to the end of its own, without a brace, and
-// 900 of them froze Chromium's layout for 22 s. Formulas within MAX_DEPTH reach
-// about 360 (HTML) and 55 (MathML); `\color` 300 deep, 0.9 s, reaches 304.
+// What KaTeX builds can nest deeper than the TeX shows: a font switch such as
+// `\bf` nests one level to the end of its group. Formulas within MAX_DEPTH
+// reach about 400 (`\boxed{` 50 deep, 403, is just over). (`\color` or `\displaystyle`
+// 900 times froze Chromium's layout for 22 s, but only in the MathML copy,
+// which `render` no longer asks for: their HTML is three deep.)
 const MAX_HTML_DEPTH = 400;
-const MAX_MATHML_DEPTH = 160;
 
 function treeDepth(el: Element): number {
   let deepest = 0;
@@ -218,7 +228,10 @@ export function renderCached(k: Katex, el: HTMLElement, tex: string, displayMode
     }
   }
   el.replaceChildren(...[...done.childNodes].map((node) => node.cloneNode(true)));
-  if (done.title) el.title = done.title;
+  for (const name of ['title', 'role', 'aria-label']) {
+    const value = done.getAttribute(name);
+    if (value !== null) el.setAttribute(name, value);
+  }
 }
 
 /** Typeset `tex` into `el`, now if KaTeX is loaded, else once it is. */

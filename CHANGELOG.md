@@ -35,6 +35,10 @@ All notable changes to MD-Docs are documented here. This project adheres to
   with a ↩ back to the text.
 
 ### Changed
+- Scrolling past math is smoother: a formula is drawn once, as HTML, instead of
+  also as a hidden MathML copy that the browser laid out too (about a quarter
+  less time frozen while scrolling a math-heavy note on a phone-speed CPU).
+  Screen readers now read a formula as its TeX source.
 - Scrolling through prose is smoother: hidden markup (`**`, `[`, `](url)`,
   `## `…) is hidden by the stylesheet instead of being drawn as empty
   placeholders, three elements each (about half the time frozen while
