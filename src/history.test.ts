@@ -255,3 +255,102 @@ test('a re-send claims nothing, leaves a pending restore tag alone, and its auth
   listener!({ payload: { serializedYjsUpdate: blob, t: 1000, author: 'Carol' } });
   assert.deepEqual(who(), [['Carol', 1000, false]], 'the author, once her own send lands');
 });
+
+// A fake channel and `count` batches of random edits to one growing text,
+// some of them no-ops, as the channel would replay them.
+function randomLog(count: number, seed = 1): { deliver: (from: number, to: number) => void; history: ReturnType<typeof setupHistory> } {
+  let s = seed;
+  const rnd = (n: number): number => { s = (s * 16807) % 2147483647; return s % n; };
+  const src = new Y.Doc();
+  const text = src.getText('codemirror');
+  const blobs: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const parts: Uint8Array[] = [];
+    const grab = (u: Uint8Array): void => { parts.push(u); };
+    src.on('updateV2', grab);
+    src.transact(() => {
+      const kind = rnd(10);
+      if (kind < 6 || text.length < 20) text.insert(rnd(text.length + 1), `word${i} `.repeat(1 + rnd(4)));
+      else if (kind < 9) text.delete(rnd(text.length - 10), 1 + rnd(9));
+      else { text.insert(0, 'x'); text.delete(0, 1); } // no-op net
+    });
+    src.off('updateV2', grab);
+    blobs.push(Buffer.from(Y.mergeUpdatesV2(parts)).toString('base64'));
+  }
+  let listener: ((u: { payload: Record<string, unknown> }) => void) | undefined;
+  const history = setupHistory({
+    selfName: 'Alice',
+    setUpdateListener: (cb: typeof listener) => { listener = cb; return Promise.resolve(); },
+    sendUpdate: () => {},
+  } as unknown as typeof window.webxdc);
+  history.webxdc.setUpdateListener(() => {});
+  const deliver = (from: number, to: number): void => {
+    for (let i = from; i < to; i++) {
+      listener!({ payload: { serializedYjsUpdate: blobs[i], t: i * 1000, author: i % 3 ? 'Bob' : 'Carol' } });
+    }
+  };
+  return { deliver, history };
+}
+
+const plain = (v: ReturnType<ReturnType<typeof setupHistory>['versions']>): unknown[] =>
+  v.map(({ t, author, text, added, removed }) => ({ t, author, text, added, removed }));
+
+test('the timeline is the same whether read once at the end or as batches arrive', () => {
+  const once = randomLog(400);
+  once.deliver(0, 400);
+  const expected = plain(once.history.versions());
+  assert.ok(expected.length > 300, 'most batches are versions');
+
+  const growing = randomLog(400);
+  for (const [from, to] of [[0, 1], [1, 57], [57, 58], [58, 250], [250, 400]]) {
+    growing.deliver(from, to);
+    growing.history.versions(); // read in between, as the open panel does
+  }
+  assert.deepEqual(plain(growing.history.versions()), expected);
+  // And in any order of reading the versions' texts.
+  const v = growing.history.versions();
+  for (const i of [399, 0, 200, 37, 38, 1, v.length - 1, 150]) {
+    if (i < v.length) assert.equal(v[i].text, (expected[i] as { text: string }).text, `version ${i}`);
+  }
+});
+
+test('reading the timeline again only does the new batches', () => {
+  // Every read used to rebuild every version from the first batch: seconds
+  // on a long-edited document, again for each batch arriving while the
+  // panel is open.
+  const { deliver, history } = randomLog(1500);
+  deliver(0, 1499);
+  let started = performance.now();
+  history.versions();
+  const first = performance.now() - started;
+  deliver(1499, 1500);
+  started = performance.now();
+  const v = history.versions();
+  const again = performance.now() - started;
+  assert.ok(v.length > 1000);
+  assert.ok(again * 20 < first, `first read ${first.toFixed(1)} ms, the next ${again.toFixed(1)} ms`);
+});
+
+test('commonEnds finds the same ends a character-by-character scan does', async () => {
+  const { commonEnds } = await import('./history.ts');
+  const naive = (a: string, b: string): { p: number; s: number } => {
+    let p = 0;
+    const min = Math.min(a.length, b.length);
+    while (p < min && a[p] === b[p]) p++;
+    let s = 0;
+    while (s < min - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
+    return { p, s };
+  };
+  let seed = 3;
+  const rnd = (n: number): number => { seed = (seed * 16807) % 2147483647; return seed % n; };
+  const base = Array.from({ length: 3000 }, () => 'ab\n'[rnd(3)]).join('');
+  for (let i = 0; i < 300; i++) {
+    const at = rnd(base.length);
+    const cut = rnd(600);
+    const next = base.slice(0, at) + 'ab'.repeat(rnd(300)) + base.slice(at + cut);
+    assert.deepEqual(commonEnds(base, next), naive(base, next), `edit ${i}`);
+    assert.deepEqual(commonEnds(next, base), naive(next, base), `edit ${i}, reversed`);
+  }
+  assert.deepEqual(commonEnds('', ''), { p: 0, s: 0 });
+  assert.deepEqual(commonEnds('x'.repeat(1000), 'x'.repeat(1000)), { p: 1000, s: 0 });
+});
