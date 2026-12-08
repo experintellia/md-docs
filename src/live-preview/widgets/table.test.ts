@@ -39,3 +39,29 @@ test('a math cell shows its TeX until KaTeX loads, then typesets and re-measures
   assert.equal(anchor, 7);
   dom.remove();
 });
+
+test('a link in a cell opens in window.open only, not in the app page too', () => {
+  // A real <a href>: the click's default would also follow the link in this
+  // page and take the app's page away.
+  const widget = new TableWidget({
+    from: 0,
+    header: [[{ text: 'site', cls: 'md-link', href: 'https://example.org' }]],
+    rows: [],
+    align: [null],
+    dir: null,
+    source: '| [site](https://example.org) |\n|---|',
+  });
+  const dom = document.body.appendChild(widget.toDOM({} as import('@codemirror/view').EditorView));
+  const opened: unknown[][] = [];
+  const open = window.open;
+  window.open = ((...args: unknown[]) => { opened.push(args); return null; }) as typeof window.open;
+  try {
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true });
+    dom.querySelector('a')!.dispatchEvent(click);
+    assert.equal(click.defaultPrevented, true, 'the page itself does not follow the link');
+    assert.deepEqual(opened, [['https://example.org', '_blank']], 'window.open does');
+  } finally {
+    window.open = open;
+    dom.remove();
+  }
+});
