@@ -1029,3 +1029,131 @@ test('ordinary links, autolinks and images are unaffected', () => {
   // An image is still not a link, and its destination stays hidden.
   assert.equal(withClass(decorate('![alt](http://img.png)\nbody', 24), 'md-link'), undefined);
 });
+
+// A list item's wrapped lines hang under its text: the line carries md-list and
+// the width to hang by, and md-list-prefix boxes the indent and marker to it.
+const B = 'max(0px, 0 * var(--md-space)) + var(--md-bullet)';
+const hangs = (decos: Deco[]): (string | undefined)[] =>
+  decos.filter((d) => d.spec.class?.split(' ').includes('md-list')).map((d) => d.spec.attributes?.style);
+const prefixes = (decos: Deco[]): [number, number][] =>
+  decos.filter((d) => d.spec.class?.split(' ').includes('md-list-prefix')).map((d) => [d.from, d.to]);
+
+test('a top-level bullet hangs by one bullet and boxes its marker', () => {
+  const decos = decorate('- one\n\nbody', 9);
+  assert.deepEqual(hangs(decos), [`--md-hang: calc(${B})`]);
+  assert.deepEqual(prefixes(decos), [[0, 2]]);
+});
+
+test('a nested bullet hangs from its parent text or its own indent, whichever is further', () => {
+  const decos = decorate('- a\n  - b\n\nbody', 14);
+  assert.deepEqual(hangs(decos), [
+    `--md-hang: calc(${B})`,
+    `--md-hang: calc(max(${B}, 2 * var(--md-space)) + var(--md-bullet))`,
+  ]);
+  assert.deepEqual(prefixes(decos), [[0, 2], [4, 8]]);
+});
+
+test('an ordered item hangs by its digits', () => {
+  const one = decorate('1. a\n\nbody', 8);
+  assert.deepEqual(hangs(one), ['--md-hang: calc(max(0px, 0 * var(--md-space)) + 2 * var(--md-digit))']);
+  assert.deepEqual(prefixes(one), [[0, 3]]);
+  const ten = decorate('10. a\n\nbody', 9);
+  assert.deepEqual(hangs(ten), ['--md-hang: calc(max(0px, 0 * var(--md-space)) + 3 * var(--md-digit))']);
+});
+
+test('a task hangs by its checkbox, and the box reaches past the brackets', () => {
+  const decos = decorate('- [ ] a\n\nbody', 11);
+  assert.deepEqual(hangs(decos), ['--md-hang: calc(max(0px, 0 * var(--md-space)) + var(--md-task))']);
+  assert.deepEqual(prefixes(decos), [[0, 6]]);
+});
+
+test('an ordered task hangs by its digits and its checkbox', () => {
+  const decos = decorate('1. [ ] a\n\nbody', 12);
+  assert.deepEqual(hangs(decos), [
+    '--md-hang: calc(max(0px, 0 * var(--md-space)) + 2 * var(--md-digit) + var(--md-task))',
+  ]);
+  assert.deepEqual(prefixes(decos), [[0, 7]]);
+});
+
+test('a bullet under a task starts under the task text', () => {
+  const task = 'max(0px, 0 * var(--md-space)) + var(--md-task)';
+  const decos = decorate('- [ ] a\n  - b\n\nbody', 18);
+  assert.equal(hangs(decos)[1], `--md-hang: calc(max(${task}, 2 * var(--md-space)) + var(--md-bullet))`);
+});
+
+test('a tab in the indent counts as the state tab size', () => {
+  const decos = decorate('- a\n\t- b\n\nbody', 13);
+  assert.equal(hangs(decos)[1], `--md-hang: calc(max(${B}, 4 * var(--md-space)) + var(--md-bullet))`);
+});
+
+test('a list item in a quote boxes its prefix from the start of the line', () => {
+  const decos = decorate('> - a\n\nbody', 9);
+  assert.equal(hangs(decos).length, 1);
+  assert.equal(prefixes(decos)[0]![0], 0);
+});
+
+test('"- - two" is one hanging line, boxed up to the second marker\'s text', () => {
+  const decos = decorate('- - two\n\nbody', 11);
+  assert.equal(hangs(decos).length, 1);
+  assert.deepEqual(prefixes(decos), [[0, 4]]);
+});
+
+test('paragraphs and item continuation lines do not hang', () => {
+  const decos = decorate('para\n\n- a\n  more\n\nbody', 20);
+  assert.equal(hangs(decos).length, 1);
+  assert.equal(prefixes(decos).length, 1);
+  assert.equal(decos.find((d) => d.spec.class === 'md-list')?.from, 6, 'only the item line');
+});
+
+test('the hang is the same with the caret on the item and off it', () => {
+  const doc = '- a\n  - [ ] b\n\nbody';
+  const off = decorate(doc, doc.length);
+  assert.deepEqual(prefixes(off), [[0, 2], [4, 12]]);
+  for (const cursor of [2, 8]) assert.deepEqual(hangs(decorate(doc, cursor)), hangs(off));
+});
+
+test('on the caret\'s line the box stops before the space that ends the marker', () => {
+  // An IME composes into the text just before the caret: with that space in
+  // the box, an item's first word was typed inside it.
+  const doc = '- a\n  - [ ] b\n\nbody';
+  assert.deepEqual(prefixes(decorate(doc, 2)), [[0, 1], [4, 12]]);
+  const raw = decorate(doc, 8).filter((d) => d.spec.class?.includes('md-list-prefix-raw'));
+  assert.deepEqual(raw.map((d) => [d.from, d.to]), [[4, 11]]);
+});
+
+test('a marker typed without its space yet takes the caret line\'s box', () => {
+  // Or the marker would step aside as the space is typed.
+  const raw = (doc: string, cursor: number): number[][] =>
+    decorate(doc, cursor).filter((d) => d.spec.class?.includes('md-list-prefix-raw')).map((d) => [d.from, d.to]);
+  assert.deepEqual(raw('-', 1), [[0, 1]]);
+  assert.deepEqual(raw('- ', 2), [[0, 1]]);
+  assert.deepEqual(raw('-\n\nbody', 7), [], 'only on the caret\'s line');
+});
+
+test('a top-level item hangs by its own indent', () => {
+  // The parser starts a top-level item where its line does, before the indent.
+  const decos = decorate('  - one\n\nbody', 11);
+  assert.deepEqual(hangs(decos), ['--md-hang: calc(max(0px, 2 * var(--md-space)) + var(--md-bullet))']);
+  assert.deepEqual(prefixes(decos), [[0, 4]]);
+});
+
+test('a `[ ]` opening a later paragraph of an item is not its checkbox', () => {
+  const decos = decorate('- first\n\n  [ ] later\n\nbody', 26);
+  assert.deepEqual(hangs(decos), [`--md-hang: calc(${B})`]);
+  assert.deepEqual(prefixes(decos), [[0, 2]]);
+});
+
+test('"- > - two" is one hanging line too', () => {
+  const decos = decorate('- > - two\n\nbody', 13);
+  assert.equal(hangs(decos).length, 1);
+  assert.deepEqual(prefixes(decos), [[0, 6]]);
+});
+
+test('a line of a thousand markers hangs by its nearest levels only', () => {
+  // Each `- ` opens an item in the last. Summed level by level this overflowed
+  // the stack, and took the whole live preview down with it.
+  const decos = decorate('- '.repeat(1000) + 'x\n\nbody', 2005);
+  const [style] = hangs(decos);
+  assert.equal(hangs(decos).length, 1);
+  assert.equal(style!.split('max(').length - 1, 32);
+});

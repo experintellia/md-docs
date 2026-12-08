@@ -55,3 +55,14 @@ test('the quote bar is stated on both side classes', () => {
   assert.match(rule('.cm-line.md-quote-ltr'), /border-left:\s*3px/, 'left bar for an LTR quote');
   assert.match(rule('.cm-line.md-quote-rtl'), /border-right:\s*3px/, 'right bar for an RTL quote');
 });
+
+test('a list item hangs by one length: its padding, its text-indent and its marker box', () => {
+  const rule = (selector: string): string =>
+    new RegExp(`${selector.replace(/\./g, '\\.')}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? '';
+  // --md-in is --md-hang, capped: all three have to read the capped one.
+  const line = rule('.cm-line.md-list');
+  assert.match(line, /--md-in:[^;]*var\(--md-hang\)/);
+  assert.match(line, /padding-inline-start:[^;]*var\(--md-in\)/);
+  assert.match(line, /text-indent:[^;]*var\(--md-in\)/);
+  assert.match(rule('.md-list-prefix'), /min-width:\s*var\(--md-in\)/);
+});

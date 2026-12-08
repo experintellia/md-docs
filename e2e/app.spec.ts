@@ -53,6 +53,58 @@ test('a checkbox toggles its task', async ({ page, isMobile }) => {
   await expect(box).toBeChecked();
 });
 
+// Where a list line's text sits: the left edge of each row it wraps onto
+// (from the first word on), and the right edge of the marker box before it.
+const textRows = (line: Locator, first: string) => line.evaluate((el, first) => {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  const range = document.createRange();
+  let last: Text | undefined;
+  for (let n = walker.nextNode() as Text | null; n; n = walker.nextNode() as Text | null) {
+    const at = n.data.indexOf(first);
+    if (at >= 0 && !last) range.setStart(n, at);
+    if (last || at >= 0) last = n;
+  }
+  range.setEnd(last!, last!.length);
+  const rows = new Map<number, number>();
+  for (const r of range.getClientRects()) {
+    if (r.width === 0) continue;
+    const top = Math.round(r.top);
+    rows.set(top, Math.min(rows.get(top) ?? Infinity, r.left));
+  }
+  const prefix = el.querySelector('.md-list-prefix')!.getBoundingClientRect();
+  return { lefts: [...rows.entries()].sort((a, b) => a[0] - b[0]).map(([, left]) => left), marker: prefix.right };
+}, first);
+
+test('a wrapped list item continues under its text', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  const long = 'alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau';
+  await page.keyboard.insertText(`- top ${long}\n  - nested ${long}\n1. ordered ${long}\n- [ ] task ${long}\n\nafter`);
+  const lines = page.locator('.cm-line.md-list');
+  await expect(lines).toHaveCount(4);
+  const starts: number[] = [];
+  for (const [i, first] of ['top', 'nested', 'ordered', 'task'].entries()) {
+    const { lefts, marker } = await textRows(lines.nth(i), first);
+    expect(lefts.length).toBeGreaterThanOrEqual(2);
+    starts.push(lefts[0]!);
+    for (const left of lefts) {
+      expect(Math.abs(left - lefts[0]!)).toBeLessThan(1);
+      expect(left).toBeGreaterThanOrEqual(marker - 1);
+    }
+  }
+  expect(starts[1]!).toBeGreaterThan(starts[0]! + 1);
+});
+
+test("a bullet's text stays put when the caret enters its line", async ({ page }) => {
+  await page.keyboard.insertText('- bullet text that is here\n\nafter');
+  const line = page.locator('.cm-line.md-list');
+  await expect(line.locator('.md-bullet')).toHaveCount(1);
+  const before = (await textRows(line, 'bullet')).lefts[0]!;
+  await line.getByText('text that', { exact: false }).click();
+  await expect(line.locator('.md-bullet')).toHaveCount(0);
+  const after = (await textRows(line, 'bullet')).lefts[0]!;
+  expect(Math.abs(after - before)).toBeLessThan(1);
+});
+
 test('the toolbar and checkboxes work from the keyboard', async ({ page, isMobile }) => {
   test.skip(isMobile, 'no hardware keyboard to Tab with');
   await page.keyboard.insertText('word');
