@@ -68,7 +68,8 @@ const HIDDEN_MARKS = new Set([
 // replaced range as an empty widget between two cursor-buffer images, three
 // elements for every `**`, `[` or `](url)`, and laying them out was most of the
 // time a screen of prose took to scroll in. The caret steps over them through
-// `hiddenAtoms` below, as it did over a replaced range.
+// the plugin's `atomicRanges`, as it did over a replaced range; at a line's
+// ends they are still replaced (see `replaceAtLineEnds`).
 const hidden = Decoration.mark({ class: 'md-hidden' });
 const replaced = Decoration.replace({});
 const bullet = Decoration.replace({ widget: new BulletWidget() });
@@ -837,9 +838,8 @@ export function buildDecorations(view: EditorView): DecorationSet {
     }
   }
 
-  keepBareLinesTall(ranges, doc);
   // Sort: decorations must be ordered by position (and start side).
-  return Decoration.set(ranges, true);
+  return Decoration.set(replaceAtLineEnds(ranges, doc), true);
 }
 
 /**
@@ -1125,29 +1125,52 @@ export const livePreviewPlugin = ViewPlugin.fromClass(
   },
 );
 
-// CSS gives a line of nothing but `display: none` text no line box, so a bare
-// `#`, a lone `>` or a `****` rule would collapse to no height. Their markers
-// are replaced instead, which CodeMirror draws a line tall. They are few.
-function keepBareLinesTall(ranges: Range<Decoration>[], doc: Text): void {
-  const byLine = new Map<number, number[]>();
-  ranges.forEach((r, i) => {
-    if (r.value !== hidden) return;
-    const start = doc.lineAt(r.from).from;
+// Hidden markup is a class, except at a line's ends. CodeMirror's ArrowUp and
+// ArrowDown ask for the coordinates of a line's first and last position to tell
+// its text from padding, and there are none beside `display: none` text: the
+// line would be stepped over. A line of nothing but hidden markup (a bare `#`, a
+// lone `>`, a `****` rule) would also collapse, since CSS gives it no line box.
+// So a run of hidden markup that touches either end of its line is replaced,
+// which CodeMirror draws with a place for the caret, as before. Markers inside
+// a line, most of them, stay plain text that the stylesheet hides.
+//
+// A hidden range that runs over a line break (a link title may) is cut at it
+// first: a replaced range must not hold one.
+function replaceAtLineEnds(ranges: Range<Decoration>[], doc: Text): Range<Decoration>[] {
+  const out: Range<Decoration>[] = [];
+  // Hidden pieces, each within one line, by the line's start.
+  const byLine = new Map<number, Range<Decoration>[]>();
+  const add = (from: number, to: number, start: number): void => {
     let list = byLine.get(start);
     if (!list) byLine.set(start, (list = []));
-    list.push(i);
-  });
+    list.push(hidden.range(from, to));
+  };
+  for (const r of ranges) {
+    if (r.value !== hidden) {
+      out.push(r);
+      continue;
+    }
+    for (let pos = r.from; pos < r.to;) {
+      const line = doc.lineAt(pos);
+      const end = Math.min(r.to, line.to);
+      if (end > pos) add(pos, end, line.from);
+      pos = line.to + 1;
+    }
+  }
   for (const [start, list] of byLine) {
     const line = doc.lineAt(start);
-    list.sort((a, b) => ranges[a]!.from - ranges[b]!.from);
-    let covered = line.from;
-    for (const i of list) {
-      if (ranges[i]!.from > covered) break;
-      covered = Math.max(covered, ranges[i]!.to);
+    list.sort((a, b) => a.from - b.from);
+    // Runs of touching pieces; a run at either end is replaced.
+    for (let i = 0; i < list.length;) {
+      let j = i + 1;
+      let to = list[i]!.to;
+      while (j < list.length && list[j]!.from <= to) to = Math.max(to, list[j++]!.to);
+      const edge = list[i]!.from === line.from || to === line.to;
+      for (let k = i; k < j; k++) out.push(edge ? replaced.range(list[k]!.from, list[k]!.to) : list[k]!);
+      i = j;
     }
-    if (covered < line.to) continue;
-    for (const i of list) ranges[i] = replaced.range(ranges[i]!.from, ranges[i]!.to);
   }
+  return out;
 }
 
 function onlyHidden(set: DecorationSet): DecorationSet {
