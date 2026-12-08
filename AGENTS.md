@@ -1,8 +1,8 @@
 # Notes for agents
 
-Design and roadmap are in [`PLAN.md`](./PLAN.md). `npm test` runs typecheck,
-lint and unit tests; `npm run test:e2e` runs Playwright against the built
-bundle.
+Planned work is tracked in GitHub issues; `CHANGELOG.md` records what has
+shipped. `npm test` runs typecheck, lint and unit tests; `npm run test:e2e`
+runs Playwright against the built bundle.
 
 ## Upgrading CodeMirror's HTML support
 

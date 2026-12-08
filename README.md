@@ -9,11 +9,11 @@ where everyone in the group can edit the same document together, offline-first.
 Built on **CodeMirror 6** with a custom live-preview layer (raw markdown that
 renders formatting inline as you type), Yjs CRDT collaboration via
 [`y-webxdc`](https://codeberg.org/webxdc/y-webxdc), and a touch-friendly editing
-toolbar. See [`CREDITS.md`](./CREDITS.md) for inspiration and attribution and
-[`PLAN.md`](./PLAN.md) for the design and roadmap.
+toolbar. See [`CREDITS.md`](./CREDITS.md) for inspiration and attribution.
 
 > Status: usable for everyday editing and collaboration. Still pre-1.0, so
-> expect rough edges; see `PLAN.md` for what's next.
+> expect rough edges; see the
+> [issues](https://github.com/experintellia/md-docs/issues) for what's next.
 
 ## Development
 
