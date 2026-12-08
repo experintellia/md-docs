@@ -222,6 +222,10 @@ test('an SVG saved from the image runs, opens and loads nothing', async ({ page,
     `<svg><image href="${evil}/h" width="9" height="9"/><use href="${evil}/u.svg#a"/><rect width="9" height="9"/></svg>`,
   ];
   await page.keyboard.insertText(`${cases.join('\n\n')}\n\nafter`);
+  // A caret on a block shows it as source. Chromium now and then leaves it at
+  // the document's start after an insert this long (about 1 run in 30), so the
+  // first case stayed source and only 10 images drew: put it at the end.
+  await page.keyboard.press('ControlOrMeta+End');
   const images = page.locator('img.md-svg');
   await expect(images).toHaveCount(cases.length);
   const saved = await images.evaluateAll((els) => els.map((el) => decodeURIComponent((el as HTMLImageElement).src.split(',')[1])));
