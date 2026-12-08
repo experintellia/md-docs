@@ -58,6 +58,11 @@ All notable changes to MD-Docs are documented here. This project adheres to
   progress bar shows; after 10 seconds the document appears regardless.
 
 ### Fixed
+- Typing and moving the caret in a long document is quicker. Every keystroke
+  and caret move rebuilt every table, formula, diagram and SVG in the
+  document; now only the ones an edit or the caret touched are. On a
+  phone-speed CPU, in a 232 KB document, a keystroke went from about 120 ms
+  to 85 ms and an arrow key from 80 ms to 45 ms.
 - Clicking a link no longer closes the app on Delta Chat Desktop. y-webxdc
   answered the `beforeunload` that Desktop fires for its "Open link?" dialog
   by closing the window itself; that listener is no longer registered, and
