@@ -698,6 +698,38 @@ test('ArrowUp and ArrowDown visit every line, whatever markup it hides', async (
   expect(down).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
 });
 
+for (const [line, word, edge, typed] of [
+  ['aa **bold** cc', 'bold', 'right', 'aa **bold**Z cc'],
+  ['aa **bold** cc', 'bold', 'left', 'aa Z**bold** cc'],
+  ['aa *it* cc', 'it', 'right', 'aa *it*Z cc'],
+  ['see [link](http://e.com) now', 'link', 'right', 'see [link](http://e.com)Z now'],
+] as const) {
+  test(`a tap just ${edge} of a formatted word puts the caret outside its markup: ${line}`, async ({ page, isMobile }) => {
+    // A phone takes the browser's own caret, which beside hidden text always
+    // lands on the hidden markup's left: typing after a bold word stayed bold.
+    test.skip(!isMobile, 'touch');
+    await page.keyboard.insertText(`top\n${line}\nend`);
+    const box = await page.evaluate(([word, edge]) => {
+      const line = document.querySelectorAll('.cm-content > .cm-line')[1]!;
+      const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+      for (let node = walk.nextNode() as Text | null; node; node = walk.nextNode() as Text | null) {
+        const i = node.data.indexOf(word);
+        if (i < 0 || node.parentElement!.closest('.md-hidden')) continue;
+        const range = document.createRange();
+        range.setStart(node, i);
+        range.setEnd(node, i + word.length);
+        const r = range.getBoundingClientRect();
+        return { x: edge === 'right' ? r.right + 1 : r.left - 1, y: (r.top + r.bottom) / 2 };
+      }
+      return null;
+    }, [word, edge] as const);
+    await page.touchscreen.tap(box!.x, box!.y);
+    await page.waitForTimeout(400);
+    await page.keyboard.insertText('Z');
+    await expect(page.locator('.cm-line').nth(1)).toHaveText(typed);
+  });
+}
+
 test('ArrowDown through a $$ block keeps the column it came from', async ({ page, isMobile }) => {
   test.skip(isMobile, 'no hardware keyboard');
   await page.keyboard.insertText('0123456789\n\n$$\na^2\n$$\n\n0123456789');

@@ -1099,12 +1099,15 @@ export const livePreviewPlugin = ViewPlugin.fromClass(
     // Just the hidden markers, for `atomicRanges`.
     hidden: DecorationSet;
 
+    touch: Touched | null = null;
+
     constructor(view: EditorView) {
       this.decorations = buildDecorations(view);
       this.hidden = onlyHidden(this.decorations);
     }
 
     update(update: ViewUpdate): void {
+      const before = this.hidden;
       if (
         update.docChanged ||
         update.viewportChanged ||
@@ -1114,9 +1117,47 @@ export const livePreviewPlugin = ViewPlugin.fromClass(
         this.decorations = buildDecorations(update.view);
         this.hidden = onlyHidden(this.decorations);
       }
+      if (update.selectionSet && !update.docChanged) this.afterTouch(update.view, before);
+    }
+
+    // A tap puts the browser's own caret, and beside hidden text that is
+    // always on the hidden markup's left: a tap just right of a bold word put
+    // the caret before its closing `**`, and what was typed next was bold too.
+    // If the tap was right of where the browser drew that caret, put it past
+    // the markup, where a replaced range used to let the tap land.
+    afterTouch(view: EditorView, before: DecorationSet): void {
+      const touch = this.touch;
+      this.touch = null;
+      if (!touch || Date.now() - touch.at > 1000) return;
+      const sel = view.state.selection;
+      if (sel.ranges.length > 1 || !sel.main.empty) return;
+      const pos = sel.main.head;
+      if (directionAt(view.state, view.state.doc.lineAt(pos)) === 'rtl') return;
+      // The run of hidden markup that starts at the caret, as it was drawn.
+      let end = -1;
+      before.between(pos, view.state.doc.lineAt(pos).to, (from, to) => {
+        if (from > (end < 0 ? pos : end)) return false;
+        end = Math.max(end, to);
+        return undefined;
+      });
+      if (end <= pos) return;
+      if (touch.caret === undefined || touch.x <= touch.caret) return;
+      // Not from within this update.
+      setTimeout(() => {
+        if (view.state.selection.main.head !== pos || !view.state.selection.main.empty) return;
+        view.dispatch({ selection: { anchor: end }, userEvent: 'select.pointer' });
+      });
     }
   },
   {
+    eventObservers: {
+      touchstart(this: { touch: Touched | null }, event: TouchEvent) {
+        const t = event.touches[0];
+        this.touch = t && event.touches.length === 1
+          ? { x: t.clientX, at: Date.now(), caret: caretX(t.clientX, t.clientY) }
+          : null;
+      },
+    },
     decorations: (v) => v.decorations,
     // Hidden text is still text to the caret: without this, a press of an
     // arrow key on a line drawn with its markers hidden (read mode keeps them
@@ -1171,6 +1212,26 @@ function replaceAtLineEnds(ranges: Range<Decoration>[], doc: Text): Range<Decora
     }
   }
   return out;
+}
+
+// The last touch: where it went down, when, and where the browser draws the
+// caret it puts there, while the markup around it is still hidden.
+interface Touched { x: number; at: number; caret: number | undefined }
+
+function caretX(x: number, y: number): number | undefined {
+  const doc = document as Document & { caretRangeFromPoint?: (x: number, y: number) => globalThis.Range | null };
+  let range: globalThis.Range | null | undefined;
+  if (doc.caretPositionFromPoint) {
+    const at = doc.caretPositionFromPoint(x, y);
+    if (at) {
+      range = document.createRange();
+      range.setStart(at.offsetNode, at.offset);
+    }
+  } else {
+    range = doc.caretRangeFromPoint?.(x, y);
+  }
+  const rect = range?.getClientRects()[0] ?? range?.getBoundingClientRect();
+  return rect && (rect.width || rect.height) ? rect.left : undefined;
 }
 
 function onlyHidden(set: DecorationSet): DecorationSet {
