@@ -6,6 +6,8 @@ All notable changes to MD-Docs are documented here. This project adheres to
 ## [Unreleased]
 
 ### Added
+- On a desktop, the help lists the keyboard shortcuts, as Ctrl+B or ⌘B to match the
+  platform, and a toolbar button's tooltip shows its shortcut (#64).
 - Obsidian callouts: a quote whose first line is `> [!info] Title` is drawn as
   a box in its type's colour, with the type's icon in place of the marker. The
   syntax is Obsidian's, so a note copied across keeps its look. Types: `note`,
@@ -37,6 +39,10 @@ All notable changes to MD-Docs are documented here. This project adheres to
   also as a hidden MathML copy that the browser laid out too (about a quarter
   less time frozen while scrolling a math-heavy note on a phone-speed CPU).
   Screen readers now read a formula as its TeX source.
+- Scrolling through prose is smoother: hidden markup (`**`, `[`, `](url)`,
+  `## `…) is hidden by the stylesheet instead of being drawn as empty
+  placeholders, three elements each (about half the time frozen while
+  scrolling a long prose note on a phone-speed CPU).
 - A table too wide for the screen scrolls sideways instead of being squeezed
   to fit, where its words used to break mid-word into columns a few letters
   wide. A short cell stays on one line; a long one wraps, in a column that
@@ -75,9 +81,27 @@ All notable changes to MD-Docs are documented here. This project adheres to
   progress bar shows; after 10 seconds the document appears regardless.
 
 ### Fixed
+- Typing and moving the caret in a long document is quicker. Every keystroke
+  and caret move rebuilt every table, formula, diagram and SVG in the
+  document; now only the ones an edit or the caret touched are. On a
+  phone-speed CPU, in a 232 KB document, a keystroke went from about 120 ms
+  to 85 ms and an arrow key from 80 ms to 45 ms.
 - Scrolling back over formulas no longer typesets them again: each formula's
   output is kept and copied, which takes about a fifth off the work of
   scrolling through a math-heavy note.
+- Bold, italic and strikethrough on a selection: toggling twice gets back to
+  the text it started from. Bold could not be removed again from a link that
+  spans two lines, and a literal `**` right next to the selection (`a**,b**`)
+  was taken into the new marker and lost when the style was removed. Escapes
+  added for literal marker characters stay inside the selection.
+- Inline code on a selection that holds backticks itself (``a`b``) is fenced
+  with a longer run of backticks, and padded with spaces where the text starts
+  or ends with one, so it shows as one code span. Toggling it again removes
+  that fence.
+- An edit built on someone else's edit whose send to the chat was lost no
+  longer stays invisible to other devices until someone reopens the app. A
+  device that holds the lost edit passes it on quietly, without claiming it,
+  once it has been missing from the chat for a minute or two (#39).
 - The history panel opens faster and holds far less memory on a long-edited
   document. It rebuilt every version from the first edit each time it opened,
   and again for each edit arriving while open, keeping every version's full

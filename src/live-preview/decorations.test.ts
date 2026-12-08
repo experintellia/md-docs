@@ -58,14 +58,14 @@ function withClass(decos: Deco[], cls: string): Deco | undefined {
   return decos.find((d) => d.spec.class?.split(' ').includes(cls));
 }
 
-// The plain "hidden" markers are Decoration.replace({}): a replace deco whose
-// spec has neither a widget nor a class. It must also cover a range — line
-// decorations (the direction marker) are points, and would otherwise count as a
-// hidden marker on every line.
+// The plain "hidden" markers: marks with the `md-hidden` class, which the
+// stylesheet hides, or, on a line with nothing else, Decoration.replace({}),
+// a replace deco whose spec has neither a widget nor a class. Either must cover
+// a range: line decorations (the direction marker) are points.
+const byClass = (d: Deco): boolean => d.from < d.to && d.spec.class === 'md-hidden';
 function hiddenMarkers(decos: Deco[]): Deco[] {
-  return decos.filter(
-    (d) => d.from < d.to && d.spec.widget === undefined && d.spec.class === undefined,
-  );
+  return decos.filter((d) => byClass(d) || (d.from < d.to && d.spec.widget === undefined
+    && d.spec.class === undefined && !d.spec.attributes));
 }
 
 // The direction marker sitting on the line that starts at `from`.
@@ -87,6 +87,52 @@ test('headings get md-h1 / md-h2 / md-h3 line classes and hide HeaderMark', () =
     hiddenMarkers(decos).some((d) => d.from === 0 && d.to === 2),
     'HeaderMark + trailing space hidden',
   );
+});
+
+test('a line of nothing but hidden markup is replaced, not hidden, so it keeps its height', () => {
+  // CSS gives a line of only `display: none` text no line box: it would
+  // collapse to nothing. CodeMirror draws a replaced range a line tall.
+  for (const line of ['#', '# ', '>', '****', '[](x)', '====']) {
+    const doc = `top\n${line}\nend`;
+    const decos = decorate(doc, doc.length);
+    const replaced = decos.filter((d) => d.from >= 4 && d.to <= 4 + line.length && d.from < d.to
+      && d.spec.class === undefined && d.spec.widget === undefined && !d.spec.attributes);
+    assert.ok(replaced.length > 0, `${line}: replaced`);
+    assert.equal(decos.filter((d) => byClass(d) && d.from >= 4 && d.to <= 4 + line.length).length, 0, `${line}: not hidden by class`);
+  }
+});
+
+// Replaced, as a plain replace deco is: no widget, class or attributes.
+const isReplaced = (d: Deco): boolean => d.from < d.to && d.spec.widget === undefined
+  && d.spec.class === undefined && !d.spec.attributes;
+
+test('markup at either end of a line is replaced, in the middle hidden by class', () => {
+  // CodeMirror's ArrowUp and ArrowDown ask for the coordinates of a line's
+  // first and last position, and get none next to `display: none` text: the
+  // line would be stepped over.
+  const doc = 'top\n## Head\nends in **bold**\nend';
+  const decos = decorate(doc, doc.length);
+  const at = (text: string, from = 0) => doc.indexOf(text, from);
+  assert.ok(decos.some((d) => isReplaced(d) && d.from === at('## ') && d.to === at('## ') + 3), 'leading `## `');
+  const bold = at('**bold**');
+  assert.ok(decos.some((d) => byClass(d) && d.from === bold && d.to === bold + 2), 'the opening `**`, mid-line');
+  assert.ok(decos.some((d) => isReplaced(d) && d.from === bold + 6 && d.to === bold + 8), 'the closing `**`, at the end');
+});
+
+test('hidden markup across a line break is cut at it, and never replaces the break', () => {
+  // A link title may run over lines; a replaced range that holds a line break
+  // is refused by CodeMirror and takes the editor down.
+  for (const doc of ['top\n[a](x\n"multi\nline title")\nend', 'top\n[a](x "multi\nline title")\nend', 'top\n[a](x "\ntitle")\nend']) {
+    const decos = decorate(doc, doc.length);
+    for (const d of decos.filter(isReplaced)) {
+      assert.ok(!doc.slice(d.from, d.to).includes('\n'), `${JSON.stringify(doc)}: ${d.from}-${d.to}`);
+    }
+    // A line that is all title shows nothing, so it is replaced, a line tall.
+    const title = doc.indexOf('line title")');
+    if (title > 0 && doc[title - 1] === '\n') {
+      assert.ok(decos.some((d) => isReplaced(d) && d.from === title), `${JSON.stringify(doc)}: title line replaced`);
+    }
+  }
 });
 
 test('bold gets md-strong and hides its emphasis markers', () => {

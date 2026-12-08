@@ -10,6 +10,8 @@
 .cm-line.md-h6 { font-size: 1em; font-weight: 600; color: var(--muted); }
 
 /* Inline emphasis */
+/* Markup hidden off the cursor's line (`**`, `[`, `](url)`, `## `…). */
+.md-hidden { display: none; }
 .md-strong { font-weight: 700; }
 .md-emphasis { font-style: italic; }
 .md-strike { text-decoration: line-through; }

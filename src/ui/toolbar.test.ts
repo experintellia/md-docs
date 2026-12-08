@@ -46,6 +46,12 @@ function reset(): HTMLElement {
   return document.createElement('div');
 }
 
+function btnByLabel(container: HTMLElement, label: string): HTMLButtonElement {
+  const btn = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  assert.ok(btn, `button "${label}" should exist`);
+  return btn;
+}
+
 function btnByTitle(container: HTMLElement, title: string): HTMLButtonElement {
   const btn = container.querySelector<HTMLButtonElement>(`button[title="${title}"]`);
   assert.ok(btn, `button "${title}" should exist`);
@@ -70,11 +76,11 @@ test('mountToolbar builds the 9 command buttons with title + aria-label', () => 
   mountToolbar(container, view);
 
   for (const title of COMMAND_TITLES) {
-    const btn = btnByTitle(container, title);
-    assert.equal(btn.getAttribute('aria-label'), title);
+    const btn = btnByLabel(container, title);
+    assert.ok(btn.title.startsWith(title));
   }
   // Only strikethrough steps aside where the toolbar is short of room (main.css).
-  assert.deepEqual([...container.querySelectorAll('.md-tool-wide')].map((b) => b.getAttribute('title')), ['Strikethrough']);
+  assert.deepEqual([...container.querySelectorAll('.md-tool-wide')].map((b) => b.getAttribute('aria-label')), ['Strikethrough']);
   // The commands in their own scroller, then theme + help at the end.
   assert.equal(container.querySelectorAll('.md-tool-cmds .md-tool-cmd').length, COMMAND_TITLES.length);
   assert.ok(btnByTitle(container, 'Toggle dark / light theme'));
@@ -86,7 +92,7 @@ test('Bold button wraps the selection in **…**', () => {
   const { view, doc } = makeView('ab', 0, 2); // whole word selected
   mountToolbar(container, view);
 
-  btnByTitle(container, 'Bold').dispatchEvent(
+  btnByLabel(container, 'Bold').dispatchEvent(
     new window.Event('mousedown', { bubbles: true, cancelable: true }),
   );
   assert.equal(doc(), '**ab**');
@@ -96,7 +102,7 @@ test('Italic button wraps the selection in *…*', () => {
   const container = reset();
   const { view, doc } = makeView('ab', 0, 2);
   mountToolbar(container, view);
-  btnByTitle(container, 'Italic').dispatchEvent(
+  btnByLabel(container, 'Italic').dispatchEvent(
     new window.Event('mousedown', { bubbles: true, cancelable: true }),
   );
   assert.equal(doc(), '*ab*');
@@ -106,7 +112,7 @@ test('a command button runs once per press, from a pointer, keyboard or screen r
   const container = reset();
   const { view, doc } = makeView('ab', 0, 2);
   mountToolbar(container, view);
-  const bold = btnByTitle(container, 'Bold');
+  const bold = btnByLabel(container, 'Bold');
   const down = (): boolean => bold.dispatchEvent(
     new window.MouseEvent('mousedown', { bubbles: true, cancelable: true }),
   );
@@ -179,7 +185,7 @@ test('read mode stops input, renders the caret line, and hides the edit buttons'
     assert.equal(toggle.getAttribute('aria-pressed'), 'true');
     assert.ok(container.classList.contains('reading'));
     for (const title of COMMAND_TITLES) {
-      assert.ok(btnByTitle(container, title).classList.contains('md-tool-cmd'), `${title} hides`);
+      assert.ok(btnByLabel(container, title).classList.contains('md-tool-cmd'), `${title} hides`);
     }
     assert.ok(link(), 'read mode: the caret line renders, so the link is tappable');
     const box = view.contentDOM.querySelector<HTMLInputElement>('.md-task-checkbox')!;
@@ -416,6 +422,38 @@ test('help button opens the overlay and the close button hides it', () => {
   btnByTitle(container, 'Help & markdown syntax').click();
   overlay.querySelector<HTMLButtonElement>('.help-back')!.click();
   assert.equal(overlay.hidden, true);
+});
+
+test('help lists the keyboard shortcuts', () => {
+  const container = reset();
+  const { view } = makeView('hi', 0, 0);
+  mountToolbar(container, view);
+  btnByTitle(container, 'Help & markdown syntax').click();
+  const rows = [...document.querySelectorAll('#help-overlay .help-keys tr')].map((tr) => ({
+    keys: [...tr.querySelectorAll('kbd')].map((k) => k.textContent),
+    label: tr.querySelector('td:last-child')!.textContent,
+  }));
+  const row = (label: string): string[] | undefined => rows.find((r) => r.label === label)?.keys;
+  // happy-dom is not a Mac: Ctrl, spelled out.
+  assert.deepEqual(row('Bold'), ['Ctrl+B']);
+  assert.deepEqual(row('Strikethrough'), ['Ctrl+Shift+X']);
+  assert.deepEqual(row('Inline code'), ['Ctrl+E']);
+  assert.deepEqual(row('Redo'), ['Ctrl+Y']);
+  assert.deepEqual(row('Indent or outdent a list item'), ['Tab', 'Shift+Tab']);
+});
+
+test('a command button with a shortcut shows it in its tooltip', () => {
+  const container = reset();
+  const { view } = makeView('hi', 0, 0);
+  mountToolbar(container, view);
+  const bold = btnByLabel(container, 'Bold');
+  assert.equal(bold.title, 'Bold (Ctrl+B)');
+  assert.equal(bold.getAttribute('aria-keyshortcuts'), 'Control+B');
+  assert.equal(btnByLabel(container, 'Indent list item').title, 'Indent list item (Tab)');
+  // Highlight has no shortcut: the plain title.
+  const hl = btnByLabel(container, 'Highlight');
+  assert.equal(hl.title, 'Highlight');
+  assert.equal(hl.hasAttribute('aria-keyshortcuts'), false);
 });
 
 test('Escape keydown closes an open help overlay', () => {

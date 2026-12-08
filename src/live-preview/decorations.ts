@@ -1,5 +1,5 @@
 import { syntaxTree } from '@codemirror/language';
-import { type EditorState, type Line, type Range, StateField, type Text } from '@codemirror/state';
+import { type ChangeDesc, type EditorState, type Line, type Range, StateField, type Text } from '@codemirror/state';
 import {
   Decoration,
   type DecorationSet,
@@ -64,7 +64,14 @@ const HIDDEN_MARKS = new Set([
   'FootnoteMark',
 ]);
 
-const hidden = Decoration.replace({});
+// Hidden by the stylesheet (`.md-hidden`), not replaced: CodeMirror draws a
+// replaced range as an empty widget between two cursor-buffer images, three
+// elements for every `**`, `[` or `](url)`, and laying them out was most of the
+// time a screen of prose took to scroll in. The caret steps over them through
+// the plugin's `atomicRanges`, as it did over a replaced range; at a line's
+// ends they are still replaced (see `replaceAtLineEnds`).
+const hidden = Decoration.mark({ class: 'md-hidden' });
+const replaced = Decoration.replace({});
 const bullet = Decoration.replace({ widget: new BulletWidget() });
 // A list item's indent and marker, boxed to the width its line hangs by.
 // Inclusive, or the box would close before a bullet or checkbox drawn at its
@@ -832,7 +839,7 @@ export function buildDecorations(view: EditorView): DecorationSet {
   }
 
   // Sort: decorations must be ordered by position (and start side).
-  return Decoration.set(ranges, true);
+  return Decoration.set(replaceAtLineEnds(ranges, state), true);
 }
 
 /**
@@ -841,64 +848,223 @@ export function buildDecorations(view: EditorView): DecorationSet {
  * which a view plugin is not allowed to do. That also means no viewport to
  * narrow the walk to.
  *
- * ponytail: rebuilt over the whole document on every edit and every selection
- * change, since there is no viewport to narrow it to. Measured 0.66 ms for a
- * document of 200 tables and 0.98 ms for one table of 5000 rows; a document
- * without tables costs nothing, the tree walk skips it. Past that, map the set
- * through the changes and rebuild only the table that was touched.
+ * With no viewport to narrow it to, it covers the whole document, but only
+ * the tables an edit or the selection touched are built again (see
+ * eachBlock).
  */
 export function buildTables(state: EditorState): DecorationSet {
-  const ranges: Range<Decoration>[] = [];
+  return tableWidgets(state).deco;
+}
+
+function tableWidgets(state: EditorState, prev?: Prev): BlockWidgets {
   const doc = state.doc;
-  syntaxTree(state).iterate({
-    enter: (node) => {
-      if (node.name !== 'Table') return;
+  return eachBlock(state, NO_TABLE, prev, (top, ranges) => walk(top, (node) => {
+    if (node.name !== 'Table') return;
 
-      // Rendered while the cursor is elsewhere, source as soon as the
-      // selection touches it — the same reveal rule the inline markers
-      // follow, over a range instead of a line.
-      if (rangeHasSelection(state, node.from, node.to)) return;
-      const rows: Segment[][][] = [];
-      const numberAt = state.readOnly ? footnotes(state).numberAt : undefined;
-      let header: Segment[][] = [];
-      let align: TableSpec['align'] = [];
-      for (let row = node.node.firstChild; row; row = row.nextSibling) {
-        if (row.name === 'TableDelimiter') {
-          // The `|---|:--:|` row, which is a delimiter spanning the line
-          // rather than one per pipe.
-          if (row.to - row.from > 1) align = columnAlignment(doc.sliceString(row.from, row.to));
-          continue;
-        }
-        // Only real rows: inside a blockquote the parser hangs a QuoteMark on
-        // the table for every line, and those are not rows.
-        if (row.name !== 'TableHeader' && row.name !== 'TableRow') continue;
-        const cells = rowCells(row, doc, numberAt);
-        if (row.name === 'TableHeader') header = cells;
-        else rows.push(cells);
+    // Rendered while the cursor is elsewhere, source as soon as the
+    // selection touches it — the same reveal rule the inline markers
+    // follow, over a range instead of a line.
+    if (rangeHasSelection(state, node.from, node.to)) return;
+    const rows: Segment[][][] = [];
+    const numberAt = state.readOnly ? footnotes(state).numberAt : undefined;
+    let header: Segment[][] = [];
+    let align: TableSpec['align'] = [];
+    for (let row = node.node.firstChild; row; row = row.nextSibling) {
+      if (row.name === 'TableDelimiter') {
+        // The `|---|:--:|` row, which is a delimiter spanning the line
+        // rather than one per pipe.
+        if (row.to - row.from > 1) align = columnAlignment(doc.sliceString(row.from, row.to));
+        continue;
       }
-      // GFM sizes every row by the header: a short row is padded, a long one
-      // is cut. Without that a ragged row would grow a column of its own and
-      // push the table out of shape.
-      const width = header.length;
-      const sized = rows.map((row) => Array.from({ length: width }, (_, i) => row[i] ?? []));
+      // Only real rows: inside a blockquote the parser hangs a QuoteMark on
+      // the table for every line, and those are not rows.
+      if (row.name !== 'TableHeader' && row.name !== 'TableRow') continue;
+      const cells = rowCells(row, doc, numberAt);
+      if (row.name === 'TableHeader') header = cells;
+      else rows.push(cells);
+    }
+    // GFM sizes every row by the header: a short row is padded, a long one
+    // is cut. Without that a ragged row would grow a column of its own and
+    // push the table out of shape.
+    const width = header.length;
+    const sized = rows.map((row) => Array.from({ length: width }, (_, i) => row[i] ?? []));
 
-      ranges.push(
-        Decoration.replace({
-          widget: new TableWidget({
-            header,
-            rows: sized,
-            align,
-            dir: blockDirection(state, node.from, node.to),
-            source: doc.sliceString(node.from, node.to),
-            notes: JSON.stringify([header, sized].flat(3).flatMap((seg) => (seg.fn ? [seg.fn.n] : []))),
-          }),
-          block: true,
-        }).range(node.from, node.to),
-      );
-      return false;
-    },
-  });
-  return Decoration.set(ranges, true);
+    ranges.push(
+      Decoration.replace({
+        widget: new TableWidget({
+          header,
+          rows: sized,
+          align,
+          dir: blockDirection(state, node.from, node.to),
+          source: doc.sliceString(node.from, node.to),
+          notes: JSON.stringify([header, sized].flat(3).flatMap((seg) => (seg.fn ? [seg.fn.n] : []))),
+        }),
+        block: true,
+      }).range(node.from, node.to),
+    );
+    return false;
+  }));
+}
+
+// The widgets a field made of one top-level block, positions relative to it.
+type Made = ReadonlyArray<readonly [number, number, Decoration]>;
+const NONE: Made = [];
+
+// A tree's top-level blocks, read once for all four fields and every caret
+// move that leaves the tree as it is.
+interface Blocks {
+  name: string[];
+  from: number[];
+  to: number[];
+}
+const blocksOf = new WeakMap<ReturnType<typeof syntaxTree>, Blocks>();
+
+function topBlocks(tree: ReturnType<typeof syntaxTree>): Blocks {
+  let blocks = blocksOf.get(tree);
+  if (!blocks) {
+    blocks = { name: [], from: [], to: [] };
+    const cursor = tree.cursor();
+    for (let more = cursor.firstChild(); more; more = cursor.nextSibling()) {
+      blocks.name.push(cursor.name);
+      blocks.from.push(cursor.from);
+      blocks.to.push(cursor.to);
+    }
+    blocksOf.set(tree, blocks);
+  }
+  return blocks;
+}
+
+/** A block field's widgets, and what it made of each block, to reuse next time. */
+export interface BlockWidgets {
+  deco: DecorationSet;
+  // `made[i]` is what the field made of `blocks`' i-th block, if it may be
+  // reused: not for a block it skips, one the selection touches, or in read mode.
+  blocks: Blocks;
+  made: Array<Made | undefined>;
+}
+
+// The last build, and the changes made to the document since.
+interface Prev {
+  kept: BlockWidgets;
+  changes: ChangeDesc;
+}
+
+// Top-level blocks that cannot hold the widget a field draws, so it never reads
+// them. Anything a block can nest (quotes, lists) is read.
+const LEAF = 'FencedCode|CodeBlock|HTMLBlock|HorizontalRule|LinkReference|CommentBlock|ProcessingInstructionBlock';
+const PROSE = 'Paragraph|ATXHeading\\d|SetextHeading\\d';
+const NO_TABLE = new RegExp(`^(?:${LEAF}|${PROSE}|MathBlock)$`);
+const NO_FENCE = new RegExp(`^(?:${LEAF.replace('FencedCode|', '')}|${PROSE}|MathBlock|Table)$`);
+const NO_MATH = new RegExp(`^(?:${LEAF}|Table)$`);
+const NOT_SVG = /^(?!HTMLBlock$|Paragraph$)/;
+
+/** For tests: count the blocks built, or read every block despite the skip lists. */
+export const blockFieldProbe = { builds: 0, everyBlock: false };
+
+/**
+ * Run `build` over each top-level block, or reuse what it built last time.
+ *
+ * A block's widgets depend on its own text and on whether the selection
+ * touches it. So a block no change touched, that is still the same kind of
+ * block over the same (moved) range, and that the selection is clear of, is
+ * not built again: its widgets are moved to where it is now. Everything else
+ * is built: the blocks being edited, and every block in read mode, where a
+ * table's footnote numbers depend on the rest of the document.
+ *
+ * A block the parser has not finished is reused safely too: once the parser
+ * goes on, the lines it takes in move its end, so it is built again.
+ */
+function eachBlock(
+  state: EditorState,
+  skip: RegExp,
+  prev: Prev | undefined,
+  build: (block: SyntaxNodeLike, ranges: Range<Decoration>[]) => void,
+): BlockWidgets {
+  const tree = syntaxTree(state);
+  const blocks = topBlocks(tree);
+  const ranges: Range<Decoration>[] = [];
+  const made: Array<Made | undefined> = new Array(blocks.name.length);
+  const reuse = !state.readOnly && prev !== undefined;
+  const old = prev?.kept;
+  // The changed ranges, to walk alongside the old blocks: [fromA, toA, toB].
+  const changed: number[] = [];
+  prev?.changes.iterChangedRanges((fromA, toA, _fromB, toB) => { changed.push(fromA, toA, toB); });
+  let j = 0; // the next old block
+  let c = 0; // the next changed range
+  let shift = 0; // how far the changes before old block j moved it
+  const skipped = new Map<string, boolean>();
+  // A cursor on block `at`, for the blocks that are built: stepped forward to
+  // one a few blocks on, as when select-all is collapsed and every block is
+  // built again, and moved by a search down the tree to one further away.
+  let cursor: ReturnType<SyntaxNodeLike['cursor']> | undefined;
+  let at = -1;
+  for (let i = 0; i < blocks.name.length; i++) {
+    const name = blocks.name[i];
+    let skips = skipped.get(name);
+    if (skips === undefined) skipped.set(name, skips = !blockFieldProbe.everyBlock && skip.test(name));
+    if (skips) continue;
+    const from = blocks.from[i];
+    const to = blocks.to[i];
+    // Up to three spaces of indent come before an indented block, and the SVG
+    // reveal reaches back over them.
+    const edited = rangeHasSelection(state, Math.max(0, from - 3), to);
+    let mine: Made | undefined;
+    if (reuse && !edited && old) {
+      // The old blocks in order, until one that now starts at or past `from`.
+      for (; j < old.blocks.name.length; j++) {
+        const oldFrom = old.blocks.from[j];
+        const oldTo = old.blocks.to[j];
+        // From up to three characters before it, as for the selection: an
+        // indented SVG's image starts at the line, and an edit in the indent
+        // moves the block without touching it.
+        while (c < changed.length && changed[c + 1] < oldFrom - 3) {
+          shift = changed[c + 2] - changed[c + 1];
+          c += 3;
+        }
+        const touched = c < changed.length && changed[c] <= oldTo;
+        if (touched || old.made[j] === undefined) continue;
+        const at = oldFrom + shift;
+        if (at < from) continue;
+        if (at === from && oldTo + shift === to && old.blocks.name[j] === name) mine = old.made[j];
+        break;
+      }
+    }
+    if (!mine) {
+      blockFieldProbe.builds++;
+      const out: Range<Decoration>[] = [];
+      if (cursor && i > at && i - at <= 16) {
+        while (at < i && cursor.nextSibling()) at++;
+      }
+      if (!cursor || at !== i || cursor.from !== from) {
+        cursor = tree.topNode.childAfter(from)?.cursor();
+        at = i;
+      }
+      if (cursor) build(cursor.node, out);
+      mine = out.length ? out.map((r) => [r.from - from, r.to - from, r.value] as const) : NONE;
+    }
+    if (!state.readOnly && !edited) made[i] = mine;
+    for (const [a, b, deco] of mine) ranges.push(deco.range(from + a, from + b));
+  }
+  return { deco: Decoration.set(ranges, true), blocks, made };
+}
+
+// Visit `top` and the nodes under it, in document order. `enter` returning
+// false skips a node's children, as with Tree.iterate.
+function walk(top: SyntaxNodeLike, enter: (node: { name: string; from: number; to: number; node: SyntaxNodeLike }) => false | void): void {
+  const cursor = top.cursor();
+  let depth = 0;
+  for (;;) {
+    if (enter(cursor) !== false && cursor.firstChild()) {
+      depth++;
+      continue;
+    }
+    for (;;) {
+      if (depth === 0) return;
+      if (cursor.nextSibling()) break;
+      cursor.parent();
+      depth--;
+    }
+  }
 }
 
 // Has the tree or read mode changed? The tree because the parser only reaches
@@ -911,19 +1077,26 @@ function treeOrModeChanged(start: EditorState, state: EditorState): boolean {
 }
 
 // A state field holding one kind of block widget, rebuilt by `build`.
-function blockField(build: (state: EditorState) => DecorationSet): StateField<DecorationSet> {
-  return StateField.define<DecorationSet>({
-    create: build,
+//
+// Rebuilt on every edit and caret move, but block by block: a block the change
+// and the selection left alone keeps what the last build made of it (see
+// eachBlock). Rebuilding every widget over the whole document was half the
+// work of a keystroke in a long one on a phone.
+function blockField(build: (state: EditorState, prev?: Prev) => BlockWidgets): StateField<BlockWidgets> {
+  return StateField.define<BlockWidgets>({
+    create: (state) => build(state),
     update: (value, tr) => (
       tr.docChanged || tr.selection || treeOrModeChanged(tr.startState, tr.state)
-        ? build(tr.state)
+        // A new configuration can parse a block differently without moving it:
+        // keep nothing across one.
+        ? build(tr.state, tr.reconfigured ? undefined : { kept: value, changes: tr.changes })
         : value
     ),
-    provide: (field) => EditorView.decorations.from(field),
+    provide: (field) => EditorView.decorations.from(field, (value) => value.deco),
   });
 }
 
-export const tableField = blockField(buildTables);
+export const tableField = blockField(tableWidgets);
 
 /**
  * Read mode's footnotes, as in Obsidian's reading view: the definitions leave
@@ -950,7 +1123,13 @@ export function buildFootnoteList(state: EditorState): DecorationSet {
   return Decoration.set(ranges, true);
 }
 
-export const footnoteListField = blockField(buildFootnoteList);
+export const footnoteListField = StateField.define<DecorationSet>({
+  create: buildFootnoteList,
+  update: (value, tr) => (
+    tr.docChanged || tr.selection || treeOrModeChanged(tr.startState, tr.state) ? buildFootnoteList(tr.state) : value
+  ),
+  provide: (field) => EditorView.decorations.from(field),
+});
 
 // The TeX a `$$` block is typeset from, or null while it shows its source:
 // while it is being edited, while it is unclosed (rendering a block whose `$$`
@@ -983,14 +1162,17 @@ const TEXT_BLOCK = /^(?:Paragraph|ATXHeading\d|SetextHeading\d)$/;
 /**
  * Rendered `$$` blocks — block widgets (and `$$` or `$` inside a paragraph,
  * inline ones), so a state field, like tables above and
- * with the same full-document rebuild. The widget compares by its TeX, so a
+ * built block by block the same way. The widget compares by its TeX, so a
  * rebuild re-typesets only a block whose TeX changed.
  */
 export function buildMath(state: EditorState): DecorationSet {
-  const ranges: Range<Decoration>[] = [];
-  const blockTex = new Map<number, number>();
-  syntaxTree(state).iterate({
-    enter: (node) => {
+  return mathWidgets(state).deco;
+}
+
+function mathWidgets(state: EditorState, prev?: Prev): BlockWidgets {
+  return eachBlock(state, NO_MATH, prev, (top, ranges) => {
+    const blockTex = new Map<number, number>();
+    walk(top, (node) => {
       // A table's own widget typesets the math in its cells.
       if (node.name === 'Table') return false;
       const block = node.name === 'MathBlock';
@@ -1014,12 +1196,11 @@ export function buildMath(state: EditorState): DecorationSet {
         ranges.push(Decoration.replace({ widget, block }).range(node.from, node.to));
       }
       return false;
-    },
+    });
   });
-  return Decoration.set(ranges, true);
 }
 
-export const mathField = blockField(buildMath);
+export const mathField = blockField(mathWidgets);
 
 // The source a ```mermaid block is drawn from, or null while it shows its
 // source: while it is being edited, while it is unclosed, and while it is empty.
@@ -1034,25 +1215,25 @@ function renderedMermaid(state: EditorState, block: SyntaxNodeLike): string | nu
 
 /** Drawn ```mermaid blocks — block widgets, so a state field, like tables. */
 export function buildMermaid(state: EditorState): DecorationSet {
-  const ranges: Range<Decoration>[] = [];
-  syntaxTree(state).iterate({
-    enter: (node) => {
-      if (node.name !== 'FencedCode') return;
-      const source = renderedMermaid(state, node.node);
-      if (source !== null) {
-        ranges.push(Decoration.replace({ widget: new MermaidWidget(source), block: true }).range(node.from, node.to));
-      }
-      return false;
-    },
-  });
-  return Decoration.set(ranges, true);
+  return mermaidWidgets(state).deco;
 }
 
-export const mermaidField = blockField(buildMermaid);
+function mermaidWidgets(state: EditorState, prev?: Prev): BlockWidgets {
+  return eachBlock(state, NO_FENCE, prev, (top, ranges) => walk(top, (node) => {
+    if (node.name !== 'FencedCode') return;
+    const source = renderedMermaid(state, node.node);
+    if (source !== null) {
+      ranges.push(Decoration.replace({ widget: new MermaidWidget(source), block: true }).range(node.from, node.to));
+    }
+    return false;
+  }));
+}
+
+export const mermaidField = blockField(mermaidWidgets);
 
 /**
  * Raw `<svg>` blocks, drawn sanitized (see widgets/svg.ts) — a state field and
- * a full-document rebuild, like tables. A ```` ```svg ```` fence stays code.
+ * built block by block, like tables. A ```` ```svg ```` fence stays code.
  *
  * An HTML block, or a paragraph (a one-line `<svg>…</svg>`, or one whose
  * opening tag runs over several lines), at the top level whose source is a
@@ -1063,24 +1244,27 @@ export const mermaidField = blockField(buildMermaid);
  * the `> ` or the indent.
  */
 export function buildSvg(state: EditorState): DecorationSet {
-  const ranges: Range<Decoration>[] = [];
-  for (let node = syntaxTree(state).topNode.firstChild; node; node = node.nextSibling) {
-    if (node.name !== 'HTMLBlock' && node.name !== 'Paragraph') continue;
+  return svgWidgets(state).deco;
+}
+
+function svgWidgets(state: EditorState, prev?: Prev): BlockWidgets {
+  return eachBlock(state, NOT_SVG, prev, (node, ranges) => {
+    // Checked here, not left to NOT_SVG: an indented code block can hold an `<svg>` too.
+    if (node.name !== 'HTMLBlock' && node.name !== 'Paragraph') return;
     // From the line's start: an indented `<svg>` would leave its indent
     // behind as a blank line above the image. Revealed from there too, as
     // that is where a tap on the image puts the caret.
     const from = state.doc.lineAt(node.from).from;
-    if (rangeHasSelection(state, from, node.to)) continue;
+    if (rangeHasSelection(state, from, node.to)) return;
     const source = state.doc.sliceString(node.from, node.to).trim();
-    if (!/^<svg[\s>]/i.test(source) || !/<\/svg>$/i.test(source)) continue;
+    if (!/^<svg[\s>]/i.test(source) || !/<\/svg>$/i.test(source)) return;
     const svg = sanitizedSvg(source);
-    if (svg === null) continue;
+    if (svg === null) return;
     ranges.push(Decoration.replace({ widget: new SvgWidget(svg), block: true }).range(from, node.to));
-  }
-  return Decoration.set(ranges, true);
+  });
 }
 
-export const svgField = blockField(buildSvg);
+export const svgField = blockField(svgWidgets);
 
 /**
  * The live-preview decoration plugin. Rebuilds on document, viewport and
@@ -1089,12 +1273,18 @@ export const svgField = blockField(buildSvg);
 export const livePreviewPlugin = ViewPlugin.fromClass(
   class {
     decorations: DecorationSet;
+    // Just the hidden markers, for `atomicRanges`.
+    hidden: DecorationSet;
+
+    touch: Touched | null = null;
 
     constructor(view: EditorView) {
       this.decorations = buildDecorations(view);
+      this.hidden = onlyHidden(this.decorations);
     }
 
     update(update: ViewUpdate): void {
+      const before = this.hidden;
       if (
         update.docChanged ||
         update.viewportChanged ||
@@ -1102,8 +1292,152 @@ export const livePreviewPlugin = ViewPlugin.fromClass(
         treeOrModeChanged(update.startState, update.state)
       ) {
         this.decorations = buildDecorations(update.view);
+        this.hidden = onlyHidden(this.decorations);
       }
+      if (update.selectionSet && !update.docChanged) this.afterTouch(update.view, before);
+    }
+
+    // A tap puts the browser's own caret, and beside hidden text that is
+    // always on the hidden markup's left: a tap just right of a bold word put
+    // the caret before its closing `**`, and what was typed next was bold too.
+    // If the tap was right of where the browser drew that caret, put it past
+    // the markup, where a replaced range used to let the tap land.
+    afterTouch(view: EditorView, before: DecorationSet): void {
+      const touch = this.touch;
+      this.touch = null;
+      if (!touch || Date.now() - touch.at > 1000) return;
+      const sel = view.state.selection;
+      if (sel.ranges.length > 1 || !sel.main.empty) return;
+      const pos = sel.main.head;
+      // Only just after a word: past a space the caret is in the gap before
+      // a formatted word, or at the end of a row that wrapped before it.
+      if (pos === 0 || /\s/.test(view.state.doc.sliceString(pos - 1, pos))) return;
+      if (directionAt(view.state, view.state.doc.lineAt(pos)) === 'rtl') return;
+      // The run of hidden markup that starts at the caret, as it was drawn.
+      let end = -1;
+      before.between(pos, view.state.doc.lineAt(pos).to, (from, to) => {
+        if (from > (end < 0 ? pos : end)) return false;
+        end = Math.max(end, to);
+        return undefined;
+      });
+      if (end <= pos) return;
+      // Only the caret this touch put down, on either side of the hidden run,
+      // which are drawn at one place: a tap on a footnote reference moves it
+      // elsewhere, on purpose.
+      if (touch.pos !== pos && touch.pos !== end) return;
+      if (touch.x <= touch.caret) return;
+      // Not from within this update. A peer's edit in between would move the
+      // positions, so then leave the caret be.
+      const doc = view.state.doc;
+      setTimeout(() => {
+        if (view.state.doc !== doc || view.state.selection.main.head !== pos || !view.state.selection.main.empty) return;
+        view.dispatch({ selection: { anchor: end }, userEvent: 'select.pointer' });
+      });
     }
   },
-  { decorations: (v) => v.decorations },
+  {
+    eventObservers: {
+      touchstart(this: { touch: Touched | null; hidden: DecorationSet }, event: TouchEvent, view: EditorView) {
+        const t = event.touches[0];
+        // Nothing hidden in view, nothing to correct: no layout read.
+        this.touch = t && event.touches.length === 1 && this.hidden.size
+          ? caretAt(view, t.clientX, t.clientY)
+          : null;
+      },
+    },
+    decorations: (v) => v.decorations,
+    // Hidden text is still text to the caret: without this, a press of an
+    // arrow key on a line drawn with its markers hidden (read mode keeps them
+    // hidden under the caret) would step into one, where nothing can be drawn.
+    provide: (plugin) => EditorView.atomicRanges.of((view) => view.plugin(plugin)?.hidden ?? Decoration.none),
+  },
 );
+
+// Hidden markup is a class, except at a line's ends. CodeMirror's ArrowUp and
+// ArrowDown ask for the coordinates of a line's first and last position to tell
+// its text from padding, and there are none beside `display: none` text: the
+// line would be stepped over. A line of nothing but hidden markup (a bare `#`, a
+// lone `>`, a `****` rule) would also collapse, since CSS gives it no line box.
+// So a run of hidden markup that touches either end of its line is replaced,
+// which CodeMirror draws with a place for the caret, as before. Markers inside
+// a line, most of them, stay plain text that the stylesheet hides.
+//
+// The same holds for a selection's ends in read mode, which keeps the markup
+// hidden under the selection: the selection is drawn from those coordinates
+// too, and was drawn nowhere, or over the whole page.
+//
+// A hidden range that runs over a line break (a link title may) is cut at it
+// first: a replaced range must not hold one.
+function replaceAtLineEnds(ranges: Range<Decoration>[], state: EditorState): Range<Decoration>[] {
+  const doc = state.doc;
+  const ends = state.readOnly ? state.selection.ranges.flatMap((r) => [r.from, r.to]) : [];
+  const out: Range<Decoration>[] = [];
+  // Hidden pieces, each within one line, by the line's start.
+  const byLine = new Map<number, Range<Decoration>[]>();
+  const add = (from: number, to: number, start: number): void => {
+    let list = byLine.get(start);
+    if (!list) byLine.set(start, (list = []));
+    list.push(hidden.range(from, to));
+  };
+  for (const r of ranges) {
+    if (r.value !== hidden) {
+      out.push(r);
+      continue;
+    }
+    for (let pos = r.from; pos < r.to;) {
+      const line = doc.lineAt(pos);
+      const end = Math.min(r.to, line.to);
+      if (end > pos) add(pos, end, line.from);
+      pos = line.to + 1;
+    }
+  }
+  for (const [start, list] of byLine) {
+    const line = doc.lineAt(start);
+    list.sort((a, b) => a.from - b.from);
+    // Runs of touching pieces; a run at either end is replaced.
+    for (let i = 0; i < list.length;) {
+      let j = i + 1;
+      let to = list[i]!.to;
+      while (j < list.length && list[j]!.from <= to) to = Math.max(to, list[j++]!.to);
+      const from = list[i]!.from;
+      const edge = from === line.from || to === line.to || ends.some((pos) => pos >= from && pos <= to);
+      for (let k = i; k < j; k++) out.push(edge ? replaced.range(list[k]!.from, list[k]!.to) : list[k]!);
+      i = j;
+    }
+  }
+  return out;
+}
+
+// The last touch: where it went down, when, and the caret the browser puts
+// there, its position and where it draws it, while the markup around it is
+// still hidden.
+interface Touched { x: number; at: number; pos: number; caret: number }
+
+function caretAt(view: EditorView, x: number, y: number): Touched | null {
+  const doc = document as Document & { caretRangeFromPoint?: (x: number, y: number) => globalThis.Range | null };
+  let node: Node | undefined;
+  let offset = 0;
+  if (doc.caretPositionFromPoint) {
+    const at = doc.caretPositionFromPoint(x, y);
+    if (at) ({ offsetNode: node, offset } = at);
+  } else {
+    const range = doc.caretRangeFromPoint?.(x, y);
+    if (range) ({ startContainer: node, startOffset: offset } = range);
+  }
+  if (!node || !view.contentDOM.contains(node) || node.nodeType !== Node.TEXT_NODE) return null;
+  // A character beside the caret, measured: a collapsed range has no box in
+  // every engine. The one before it, or at a text's start the one after.
+  const text = node as globalThis.Text;
+  const before = offset > 0;
+  if (!before && !text.length) return null;
+  const range = document.createRange();
+  range.setStart(text, before ? offset - 1 : offset);
+  range.setEnd(text, before ? offset : offset + 1);
+  const rect = range.getBoundingClientRect();
+  if (!rect.width && !rect.height) return null;
+  return { x, at: Date.now(), pos: view.posAtDOM(text, offset), caret: before ? rect.right : rect.left };
+}
+
+function onlyHidden(set: DecorationSet): DecorationSet {
+  return set.update({ filter: (_from, _to, deco) => deco === hidden });
+}
