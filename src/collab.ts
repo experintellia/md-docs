@@ -3,6 +3,7 @@ import { Awareness } from 'y-protocols/awareness';
 import WebxdcProvider from 'y-webxdc';
 import { fromUint8Array, toUint8Array } from 'js-base64';
 import { setupHistory, type History } from './history.ts';
+import { createReadModePref, type ReadModePref } from './read-mode.ts';
 
 // localStorage key for the synchronous crash/exit safety net (see below).
 const DRAFT_KEY = 'md-docs-draft';
@@ -10,6 +11,8 @@ const DRAFT_KEY = 'md-docs-draft';
 // be missing from the chat. Every app start is a new ID; a restored draft's
 // unsent tail is ours only if it carries one of these.
 const OWN_KEY = 'md-docs-own-clients';
+// The last read-mode choice sent, until the log shows it (see read-mode.ts).
+const READ_MODE_UNSENT_KEY = 'md-docs-read-mode-unsent';
 
 /** The clients with edits in `update` that `doc` does not have yet. */
 function clientsAhead(update: Uint8Array, doc: Y.Doc): number[] {
@@ -38,6 +41,7 @@ export interface Collab {
   undoManager: Y.UndoManager;
   provider: WebxdcProvider;
   history: History;
+  readMode: ReadModePref;
   /** The startup replay, or 10 s if it never settles. Never rejects. */
   replayed: Promise<void>;
 }
@@ -114,7 +118,7 @@ export function createCollab(onDraftSave?: (ok: boolean) => void): Collab {
 
   // The channel's startup replay, or 10 s, whichever comes first; it never
   // rejects. A replay promise that rejects or never settles (spec violation)
-  // must not strand the draft or leave the page hidden.
+  // must not strand the draft, the read-mode choice, or the hidden page.
   const replayed = new Promise<void>((resolve) => {
     const timer = setTimeout(resolve, 10_000);
     const done = (): void => {
@@ -265,7 +269,41 @@ export function createCollab(onDraftSave?: (ok: boolean) => void): Collab {
     saveTimer = setTimeout(saveDraft, 1000);
   });
 
-  return { ydoc, ytext, awareness, undoManager, provider, history, replayed };
+  // Read mode rides status updates, not the document (see read-mode.ts). A
+  // choice still in its debounce goes out when the page hides, or on desktop,
+  // which closes through beforeunload (y-webxdc holds the window open for its
+  // own flush there, which covers this send too).
+  const readMode = createReadModePref({
+    me: webxdc.selfAddr,
+    send: (payload) => history.sendSilent(payload),
+    onMessage: (cb) => history.onSilent(cb),
+    replayed,
+    unsent: {
+      load: () => {
+        try {
+          return JSON.parse(localStorage.getItem(READ_MODE_UNSENT_KEY) ?? 'null');
+        } catch {
+          return null; // unreadable or corrupt: nothing to resend
+        }
+      },
+      save: (payload) => {
+        try {
+          if (payload) localStorage.setItem(READ_MODE_UNSENT_KEY, JSON.stringify(payload));
+          else localStorage.removeItem(READ_MODE_UNSENT_KEY);
+        } catch {
+          // Blocked storage: the choice still goes out, just without the net.
+        }
+      },
+    },
+  });
+  window.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') readMode.flush();
+  });
+  window.addEventListener('beforeunload', () => readMode.flush());
+
+  return {
+    ydoc, ytext, awareness, undoManager, provider, history, readMode, replayed,
+  };
 }
 
 /**
