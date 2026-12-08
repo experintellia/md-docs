@@ -199,6 +199,18 @@ test('a note cannot define macros, so a few bytes cannot become minutes of work'
   assert.ok(typesetInto('\\mathbb{R}^n').querySelector('.katex'), 'ordinary TeX still typesets');
 });
 
+test('a formula is typeset once, as HTML, and read out as its TeX', () => {
+  // KaTeX's default adds a hidden MathML copy for screen readers, which the
+  // browser styles and lays out too: a quarter of the cost of scrolling past math.
+  const el = typesetInto('\\frac{a}{b}');
+  assert.ok(el.querySelector('.katex-html'), 'typeset');
+  assert.ok(!el.querySelector('.katex-mathml, math'), 'with no MathML copy');
+  // The drawn formula is aria-hidden by KaTeX, so the label is what a screen
+  // reader has.
+  assert.equal(el.getAttribute('role'), 'math');
+  assert.equal(el.getAttribute('aria-label'), '\\frac{a}{b}');
+});
+
 test('a formula too long to typeset quickly stays as its source', () => {
   const tex = 'x+'.repeat(MAX_TEX / 2 + 1);
   const el = typesetInto(tex);
@@ -240,10 +252,13 @@ test('only real nesting counts against the depth limit', () => {
   ]) {
     assert.match(typesetInto(tex).title, /Nested too deeply/, tex.slice(0, 20));
   }
-  // Nor does `\color`, or a style switch: each is a group to the end of its
-  // own, which 900 deep froze Chromium's layout for 22 s.
-  for (const tex of ['\\color{red}'.repeat(300) + 'x', '\\displaystyle '.repeat(300) + 'x']) {
-    assert.match(typesetInto(tex).title, /Nested too deeply/, tex.slice(0, 20));
+  // `\color` or a style switch opens a group to the end of its own. 900 of
+  // them froze Chromium's layout for 22 s, all of it in the MathML copy, which
+  // nested one level each; the HTML stays three deep and typesets at once.
+  for (const tex of ['\\color{red}'.repeat(900) + 'x', '\\displaystyle '.repeat(600) + 'x']) {
+    const el = typesetInto(tex);
+    assert.equal(el.title, '', tex.slice(0, 20));
+    assert.ok(el.querySelector('.katex-html')!.querySelectorAll('*').length < 20, 'and shallow');
   }
   assert.equal(typesetInto(`${'\\color{red}'.repeat(20)}x`).title, '', 'a few are fine');
   assert.ok(typesetInto(`${'\\frac{1}{'.repeat(50)}x${'}'.repeat(50)}`).querySelector('.katex'), 'and 50 groups deep');

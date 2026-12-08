@@ -33,6 +33,10 @@ All notable changes to MD-Docs are documented here. This project adheres to
   with a ↩ back to the text.
 
 ### Changed
+- Scrolling past math is smoother: a formula is drawn once, as HTML, instead of
+  also as a hidden MathML copy that the browser laid out too (about a quarter
+  less time frozen while scrolling a math-heavy note on a phone-speed CPU).
+  Screen readers now read a formula as its TeX source.
 - A table too wide for the screen scrolls sideways instead of being squeezed
   to fit, where its words used to break mid-word into columns a few letters
   wide. A short cell stays on one line; a long one wraps, in a column that
