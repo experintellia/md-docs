@@ -1,5 +1,5 @@
 import {
-  test, expect, press, serveMockWebxdc, chat, editor, open, write, REALTIME_UP, realtimeUp,
+  test, expect, press, serveMockWebxdc, chat, editor, open, write, peer, REALTIME_UP, realtimeUp,
 } from './fixtures';
 
 // Bugs the app has had, pinned where they lived: in the wiring between
@@ -159,4 +159,74 @@ test('on a phone the status line clears the toolbar and tasks are big enough to 
   const scale = await page.locator('.md-task-checkbox').evaluate((box) =>
     parseFloat(getComputedStyle(box).fontSize) / parseFloat(getComputedStyle(box.parentElement!).fontSize));
   expect(scale, 'checkbox is the desktop size').toBeGreaterThan(1.3);
+});
+
+test('Escape closes a full-screen diagram opened from history, and only that', async ({ page, isMobile }) => {
+  // The history screen's Rendered view draws diagrams too, and its own
+  // Escape handler on document closed it along with the diagram.
+  await open(page);
+  await write(page, '```mermaid\nflowchart LR\n  A --> B\n```\n\nafter');
+  await page.reload();
+  const more = page.getByRole('button', { name: 'More' });
+  if (await more.isVisible()) await press(more, isMobile);
+  await press(page.getByRole('button', { name: 'Document history' }), isMobile);
+  await press(page.locator('.hist-row').first(), isMobile);
+  await press(page.locator('#history-overlay .md-mermaid-expand'), isMobile);
+  await expect(page.locator('.md-mermaid-full')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.md-mermaid-full')).toHaveCount(0);
+  await expect(page.locator('#history-overlay')).toBeVisible();
+  // The next Escape is history's again.
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#history-overlay')).toBeHidden();
+});
+
+test('Ctrl+Z in read mode changes nothing and publishes nothing', async ({ page, isMobile }) => {
+  // Present since read mode shipped: the browser's own undo reached
+  // y-codemirror, which undid the session's edits and sent them to peers.
+  await open(page);
+  await write(page, 'hello');
+  await page.reload(); // publish the edit, so anything later would show
+  await write(page, ' world');
+  await press(page.getByTitle('Toggle read / edit mode'), isMobile);
+  await page.keyboard.press('ControlOrMeta+z');
+  await page.waitForTimeout(300);
+  await expect(editor(page)).toContainText('hello world');
+  await page.reload(); // what was published is what peers get
+  await expect(editor(page)).toContainText('hello world');
+});
+
+test('a document waits for the stored updates, with a progress bar after 4 s', async ({ page, context }) => {
+  // Nothing may show while the log replays, and the bar only on a slow
+  // replay. This messenger takes 7 s to hand the log over.
+  await serveMockWebxdc(context, `{
+    const deliver = window.webxdc.setUpdateListener;
+    window.webxdc.setUpdateListener = (cb, serial) =>
+      new Promise((resolve) => setTimeout(() => resolve(deliver(cb, serial)), 7000));
+  }`);
+  await page.goto(peer('alice'));
+  const loading = page.locator('#loading');
+  await expect(page.locator('#editor')).toBeHidden();
+  await page.waitForTimeout(2000);
+  await expect(loading, 'no bar on a short wait').toBeHidden();
+  await expect(loading).toBeVisible({ timeout: 4000 });
+  await expect(page.locator('.cm-editor')).toBeVisible({ timeout: 5000 });
+  await expect(loading).toBeHidden();
+});
+
+test('a replay that never settles shows the page after 10 s', async ({ page, context }) => {
+  // The wait for the replay is capped. This messenger delivers the log but
+  // never settles its promise.
+  await serveMockWebxdc(context, `{
+    const deliver = window.webxdc.setUpdateListener;
+    window.webxdc.setUpdateListener = (cb, serial) => {
+      deliver(cb, serial);
+      return new Promise(() => {});
+    };
+  }`);
+  await page.goto(peer('alice'));
+  await expect(page.locator('#loading')).toBeVisible({ timeout: 6000 });
+  await expect(page.locator('.cm-editor')).toBeVisible({ timeout: 10_000 });
+  await write(page, 'still editable');
+  await expect(editor(page)).toContainText('still editable');
 });

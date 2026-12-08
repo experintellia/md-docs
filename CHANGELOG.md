@@ -34,8 +34,20 @@ All notable changes to MD-Docs are documented here. This project adheres to
   `* * *`) draw a rule as `---` does, the rule sits centred in its line, and
   while the cursor is on the line only the raw markers show, with no rule
   underneath.
+- A document waits to appear until the chat's stored updates have loaded, so
+  it does not fill in piece by piece. If that takes more than 4 seconds, a
+  progress bar shows; after 10 seconds the document appears regardless.
 
 ### Fixed
+- Clicking a link no longer closes the app on Delta Chat Desktop. y-webxdc
+  answered the `beforeunload` that Desktop fires for its "Open link?" dialog
+  by closing the window itself; that listener is no longer registered, and
+  the flush it did on close is kept, without cancelling or closing.
+- A link in a table opens only in the browser: the click no longer also
+  follows the link inside the app, which took the app's page away.
+- In read mode the browser's own undo (Ctrl/Cmd+Z, the Edit menu, shaking an
+  iPhone) undid this session's edits and sent the change to everyone. It now
+  does nothing, like every other edit while reading.
 - A tap on a table opens its source wherever the table has moved to. After
   text was typed above it, the cursor went to where the table used to start
   and the table stayed closed.

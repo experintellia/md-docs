@@ -38,6 +38,8 @@ export interface Collab {
   undoManager: Y.UndoManager;
   provider: WebxdcProvider;
   history: History;
+  /** The startup replay, or 10 s if it never settles. Never rejects. */
+  replayed: Promise<void>;
 }
 
 /**
@@ -80,13 +82,19 @@ export function createCollab(onDraftSave?: (ok: boolean) => void): Collab {
   const undoManager = new Y.UndoManager(ytext);
 
   // ponytail: no destroy() — a webxdc app is one long-lived page, nothing to
-  // tear down. The provider's own visibilitychange/beforeunload flush handles
-  // saving on close.
+  // tear down. Saving on close is the provider's visibilitychange flush plus
+  // the beforeunload listener below.
   // First line becomes the webxdc document title (shown in the chat), as
   // plaintext — markdown syntax would look like noise in the chat list.
   const title = (): string =>
     (titleFromMarkdown(ytext.toString().split('\n', 1)[0] || '') || 'Untitled').slice(0, 60);
-  const provider = new WebxdcProvider({
+  // y-webxdc answers beforeunload by cancelling it and closing the window
+  // itself 100ms later (a workaround for Delta Chat Desktop #3321, which
+  // Desktop's own source now asks apps to drop). So any beforeunload closed the
+  // app, also one that never meant to: Desktop fires one when a link click
+  // becomes its "Open link?" dialog. The provider is built without that
+  // listener; the flush it did is done below, without cancelling or closing.
+  const provider = withoutBeforeUnload(() => new WebxdcProvider({
     webxdc,
     ydoc,
     autosaveInterval: 10_000, // matches the webxdc default sendUpdateInterval
@@ -102,6 +110,18 @@ export function createCollab(onDraftSave?: (ok: boolean) => void): Collab {
         startinfo: `${webxdc.selfName} updated the document`,
       };
     },
+  }));
+
+  // The channel's startup replay, or 10 s, whichever comes first; it never
+  // rejects. A replay promise that rejects or never settles (spec violation)
+  // must not strand the draft or leave the page hidden.
+  const replayed = new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, 10_000);
+    const done = (): void => {
+      clearTimeout(timer);
+      resolve();
+    };
+    history.replayed().then(done, done);
   });
 
   // Synchronous local safety net. The provider only persists via the async
@@ -199,11 +219,9 @@ export function createCollab(onDraftSave?: (ok: boolean) => void): Collab {
         markRestored(stillUnsent);
       }
     };
-    // then(f, f) + timeout race: a rejected or never-settling replay promise
-    // (spec violation) must not strand the draft forever — worst case on such
-    // a client is the old apply-before-replay behavior, 10s late.
-    const timeout = new Promise<void>((r) => setTimeout(r, 10_000));
-    Promise.race([history.replayed(), timeout]).then(applyDraft, applyDraft);
+    // Worst case on a client whose replay never settles: the old
+    // apply-before-replay behavior, 10s late.
+    replayed.then(applyDraft);
   }
 
   // ponytail: snapshots the full doc state as base64 on each save — fine for
@@ -232,6 +250,13 @@ export function createCollab(onDraftSave?: (ok: boolean) => void): Collab {
   window.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') saveDraft();
   });
+  // The close-time flush y-webxdc's dropped listener did, minus its cancel and
+  // close. The send may not get out of a closing window on Desktop; the draft
+  // is a synchronous write, so what the send misses is resent on the next open.
+  window.addEventListener('beforeunload', () => {
+    provider.syncToChatPeers();
+    saveDraft();
+  });
 
   // Debounced save on edit, to also cover a hard kill with no visibilitychange.
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -240,5 +265,22 @@ export function createCollab(onDraftSave?: (ok: boolean) => void): Collab {
     saveTimer = setTimeout(saveDraft, 1000);
   });
 
-  return { ydoc, ytext, awareness, undoManager, provider, history };
+  return { ydoc, ytext, awareness, undoManager, provider, history, replayed };
+}
+
+/**
+ * Run `make` with `window.addEventListener` ignoring 'beforeunload', so a
+ * library's constructor cannot register one (see the y-webxdc note above).
+ * Every other listener is added as usual.
+ */
+function withoutBeforeUnload<T>(make: () => T): T {
+  const add = window.addEventListener;
+  window.addEventListener = function (this: Window, type: string, ...rest: unknown[]): void {
+    if (type !== 'beforeunload') Reflect.apply(add, this, [type, ...rest]);
+  } as typeof window.addEventListener;
+  try {
+    return make();
+  } finally {
+    window.addEventListener = add;
+  }
 }
