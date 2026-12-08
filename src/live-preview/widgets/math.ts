@@ -228,7 +228,10 @@ export function renderCached(k: Katex, el: HTMLElement, tex: string, displayMode
     }
   }
   el.replaceChildren(...[...done.childNodes].map((node) => node.cloneNode(true)));
-  if (done.title) el.title = done.title;
+  for (const name of ['title', 'role', 'aria-label']) {
+    const value = done.getAttribute(name);
+    if (value !== null) el.setAttribute(name, value);
+  }
 }
 
 /** Typeset `tex` into `el`, now if KaTeX is loaded, else once it is. */

@@ -211,6 +211,16 @@ test('a formula is typeset once, as HTML, and read out as its TeX', () => {
   assert.equal(el.getAttribute('aria-label'), '\\frac{a}{b}');
 });
 
+test('a formula from the cache is labelled too', () => {
+  forgetTypeset();
+  for (const pass of ['typeset', 'cached']) {
+    const el = document.createElement('span');
+    renderCached(katex, el, 'x^2', false);
+    assert.equal(el.getAttribute('role'), 'math', pass);
+    assert.equal(el.getAttribute('aria-label'), 'x^2', pass);
+  }
+});
+
 test('half-typed TeX is not announced as a formula', () => {
   // KaTeX draws a parse error as red source with the message in its tooltip.
   const el = typesetInto('\\frac{a');
