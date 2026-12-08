@@ -23,6 +23,15 @@ After any change that moves `@codemirror/lang-html` or
   fence` in `e2e/app.spec.ts`), and CI runs it on every pull request.
 - If it breaks, extend the stand-in, or drop the alias and accept the size.
 
+## Patterns the build applies to dependencies
+
+`vite.config.ts` edits a few dependencies as it bundles them: `katexFonts()`
+(KaTeX's stylesheet), `noCompletion()` (the autocompletion sources of
+lang-markdown, lang-html and lang-css, which the app never turns on) and
+`pureCalls()` (legacy-mode dialects, lib0/dom). Each fails the build when an
+upgrade changes the code it matches; update its pattern then, and check the
+`.xdc` size in the PR's preview comment.
+
 ## Unit tests must not leave timers running
 
 A test that creates a Yjs `Awareness` must `destroy()` it, or its timer keeps
