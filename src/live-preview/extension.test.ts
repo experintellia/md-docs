@@ -211,6 +211,14 @@ test('a formula is typeset once, as HTML, and read out as its TeX', () => {
   assert.equal(el.getAttribute('aria-label'), '\\frac{a}{b}');
 });
 
+test('half-typed TeX is not announced as a formula', () => {
+  // KaTeX draws a parse error as red source with the message in its tooltip.
+  const el = typesetInto('\\frac{a');
+  assert.ok(el.querySelector('.katex-error'), 'shown as an error');
+  assert.equal(el.getAttribute('role'), null);
+  assert.equal(el.getAttribute('aria-label'), null);
+});
+
 test('a formula too long to typeset quickly stays as its source', () => {
   const tex = 'x+'.repeat(MAX_TEX / 2 + 1);
   const el = typesetInto(tex);

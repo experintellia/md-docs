@@ -105,16 +105,19 @@ export function render(k: Katex, el: HTMLElement, tex: string, displayMode = tru
     return;
   }
   el.replaceChildren(...out.childNodes);
+  // A parse error is drawn as its source, which reads as it is.
+  if (el.querySelector('.katex-error')) return;
   // What KaTeX draws is aria-hidden, so a screen reader reads this: the TeX,
   // which is what the author typed.
   el.setAttribute('role', 'math');
   el.setAttribute('aria-label', tex);
 }
 
-// What KaTeX builds can nest deeper than the TeX shows. Formulas within
-// MAX_DEPTH reach about 360. (`\color` or `\displaystyle` 900 times, a group
-// each to the end of its own, froze Chromium's layout for 22 s, but only in
-// the MathML copy, which `render` no longer asks for: the HTML is three deep.)
+// What KaTeX builds can nest deeper than the TeX shows: a font switch such as
+// `\bf` nests one level to the end of its group. Formulas within MAX_DEPTH
+// reach about 400 (`\boxed{` 50 deep, 403, is just over). (`\color` or `\displaystyle`
+// 900 times froze Chromium's layout for 22 s, but only in the MathML copy,
+// which `render` no longer asks for: their HTML is three deep.)
 const MAX_HTML_DEPTH = 400;
 
 function treeDepth(el: Element): number {
