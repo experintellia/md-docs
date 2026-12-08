@@ -390,10 +390,23 @@ test('bold on a select-all of a long document takes time in proportion to its le
   const start = performance.now();
   toggleBold(view);
   const ms = performance.now() - start;
-  const lines = state.doc.toString().split('\n');
-  assert.equal(lines[0], '- **b0 [l](u) `c` *i* word**');
-  assert.equal(lines[19999], '- **b19999 [l](u) `c` *i* word**');
-  assert.ok(ms < 1500, `took ${Math.round(ms)} ms`);
+  const bolded = Array.from({ length: 20000 }, (_, i) => `- **b${i} [l](u) \`c\` *i* word**`).join('\n');
+  assert.equal(state.doc.toString(), bolded);
+  // About 0.3 s here and 3.3 s for a linear scan: room for a slow CI runner.
+  assert.ok(ms < 2000, `took ${Math.round(ms)} ms`);
+});
+
+test('a run is split at every node it crosses, however far back the node starts', () => {
+  // The search for crossed nodes reaches back by the longest node's length.
+  assert.equal(italic('**a ~~x~~ long «b** c»'), '**a ~~x~~ long *«b*** *c»*');
+  assert.equal(bold('*a long [l](u) text «b* c»'), '*a long [l](u) text **«b*** **c»**');
+  assert.equal(italic('**abcde«f** g»'), '**abcde*«f*** *g»*');
+  // One run across two nodes, and nodes that start at the same place.
+  assert.equal(italic('**a «b** c ~~d» e~~'), '**a *«b*** *c* ~~*d»* e~~');
+  assert.equal(bold('*a «b* c ~~d~~ e ~~f» g~~'), '*a **«b*** **c ~~d~~ e** ~~**f»** g~~');
+  assert.equal(italic('**~~a «b~~ c** d»'), '**~~a *«b*~~ *c*** *d»*');
+  assert.equal(mark('**a ~~x~~ long «b** c»'), '**a ~~x~~ long ==«b==** ==c»==');
+  assert.equal(mark('**a «b** c»'), '**a ==«b==** ==c»==');
 });
 
 // Enter as the keymap runs it: ours first, then defaultKeymap's plain newline
