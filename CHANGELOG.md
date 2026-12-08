@@ -42,6 +42,12 @@ All notable changes to MD-Docs are documented here. This project adheres to
   margin under its bullet, number or checkbox, and a nested item starts under
   its parent's text. The text also stays where it is when the cursor enters
   the line and the bullet turns back into `- `.
+- The `.xdc` is 35 KB (5%) smaller, 709 KB instead of 745 KB, with nothing
+  left out: it is zipped with zopfli (the same deflate format, packed tighter),
+  and the build drops code the app never runs: the HTML and CSS
+  autocompletion tables, unused code-highlighting dialects, and a schema
+  module Yjs's logging pulled in. The app also parses 37 KB less script at
+  start.
 - The editor keeps a 10px gutter at the window's sides, so no box, bar or line
   touches the edge.
 - Bold, italic and strikethrough (buttons and shortcuts) follow the text that
