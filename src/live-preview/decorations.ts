@@ -49,10 +49,6 @@ const HIDDEN_MARKS = new Set([
 
 const hidden = Decoration.replace({});
 const bullet = Decoration.replace({ widget: new BulletWidget() });
-// A list item's indent and marker, boxed to the width its line hangs by.
-// Inclusive, or the box would close before a bullet or checkbox drawn at its
-// edge and leave the widget outside it.
-const listPrefix = Decoration.mark({ class: 'md-list-prefix', inclusive: true });
 
 // A character decides a line's direction only if it is a letter or one of the
 // explicit direction marks. Digits and punctuation do not — and `\p{Script=…}`
@@ -166,34 +162,6 @@ function directionAt(state: EditorState, line: Line): 'ltr' | 'rtl' | null {
     if (!n.parent) return own;
   }
   return own;
-}
-
-/**
- * How far in a list item's text starts, as a CSS sum of the stylesheet's own
- * lengths (`.cm-line.md-list` in live-preview.css), so its wrapped lines can
- * start there too. The text's own width cannot say: it is in a proportional
- * font, and a bullet or a checkbox is drawn in place of the marker.
- *
- * An item starts under its parent's text, or as far in as its own indentation
- * reaches if that is further: `  - item` under no parent, or under a `1. `
- * that takes three spaces to nest in.
- */
-function listHang(state: EditorState, item: SyntaxNodeLike): string {
-  let parent = item.parent;
-  while (parent && parent.name !== 'ListItem') parent = parent.parent;
-  const line = state.doc.lineAt(item.from);
-  let indent = 0;
-  for (const ch of line.text.slice(0, item.from - line.from)) {
-    if (ch === ' ' || ch === '\t') indent += ch === ' ' ? 1 : state.tabSize;
-  }
-  const mark = item.getChild('ListMark');
-  const length = mark ? mark.to - mark.from : 1;
-  // A number keeps its digits; a task's checkbox stands in for its bullet.
-  const own = [
-    length > 1 ? `${length} * var(--md-digit)` : item.getChild('Task') ? '' : 'var(--md-bullet)',
-    item.getChild('Task') ? 'var(--md-task)' : '',
-  ].filter(Boolean).join(' + ');
-  return `max(${parent ? listHang(state, parent) : '0px'}, ${indent} * var(--md-space)) + ${own}`;
 }
 
 // One direction per line, not one per document: a note can mix an Arabic
@@ -602,23 +570,6 @@ export function buildDecorations(view: EditorView): DecorationSet {
         //     bullet); plain bullets show a • glyph. Both reveal the raw marker
         //     on the active line. Ordered lists keep their number.
         if (name === 'ListMark') {
-          // Wrapped lines hang under the item's text. `- - text` opens two
-          // items on one line, and the inner one's text is the line's.
-          const item = node.node.parent;
-          const line = doc.lineAt(node.from);
-          const inner = node.node.nextSibling;
-          if (item && !(inner && /List$/.test(inner.name) && inner.from <= line.to)) {
-            const task = item.getChild('Task')?.getChild('TaskMarker');
-            let text = task ? task.to : node.to;
-            if (doc.sliceString(text, text + 1) === ' ') text++;
-            ranges.push(
-              Decoration.line({
-                class: 'md-list',
-                attributes: { style: `--md-hang: calc(${listHang(state, item)})` },
-              }).range(line.from),
-              listPrefix.range(line.from, text),
-            );
-          }
           const markText = doc.sliceString(node.from, node.to);
           if (!/^[-*+]$/.test(markText)) return;
           if (lineHasSelection(state, node.from)) return;

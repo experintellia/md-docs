@@ -341,6 +341,47 @@ after`);
   expect(await math.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
 });
 
+test('a table too wide for the screen scrolls sideways instead of being squeezed', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.keyboard.insertText(`| Name | Kind | Size | Owner | Notes |
+|---|---|---|---|---|
+| one | two | three | four | A longer note that has to wrap onto several rows |
+
+| a | b |
+|---|---|
+| 1 | 2 |
+
+after`);
+  const [wide, small] = [page.locator('.md-table').nth(0), page.locator('.md-table').nth(1)];
+  await expect(small).toBeVisible();
+  const box = (cell: Locator) => cell.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return { width: r.width, height: r.height };
+  });
+  const wrap = (table: Locator) => table.evaluate((el) => {
+    const w = el.closest('.md-table-wrap') ?? el.parentElement!;
+    return { scrollWidth: w.scrollWidth, clientWidth: w.clientWidth };
+  });
+  const w = await wrap(wide);
+  expect(w.scrollWidth).toBeGreaterThan(w.clientWidth);
+  const editor = await page.locator('.cm-scroller').evaluate((el) => ({ s: el.scrollWidth, c: el.clientWidth }));
+  expect(editor.s).toBeLessThanOrEqual(editor.c);
+
+  const header = await box(wide.locator('th').nth(0));
+  const word = await box(wide.locator('td').nth(0));
+  const prose = await box(wide.locator('td').nth(4));
+  const oneRow = await box(small.locator('td').nth(0));
+  // A short cell stays on one row; the prose one is as wide and wraps (a row
+  // is as tall as its tallest cell, so the one-row height is the small table's).
+  expect(header.height).toBeLessThan(oneRow.height * 1.5);
+  expect(prose.width).toBeGreaterThanOrEqual(word.width);
+  expect(prose.height).toBeGreaterThan(oneRow.height * 1.5);
+
+  const s = await wrap(small);
+  expect(s.scrollWidth).toBeLessThanOrEqual(s.clientWidth);
+  expect((await box(small)).width).toBeLessThan(w.clientWidth / 2);
+});
+
 test('tapping a formula while the editor is not focused focuses it, so typing lands', async ({ page, isMobile }) => {
   // On a phone this is how the keyboard opens: there is no caret to tap beside.
   await page.keyboard.insertText(String.raw`the area is $\pi r^2$, roughly` + '\n\nafter');
