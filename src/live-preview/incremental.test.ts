@@ -3,7 +3,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator';
 import { strict as assert } from 'node:assert';
 GlobalRegistrator.register(); // the SVG sanitizer parses with DOMParser
 after(() => GlobalRegistrator.unregister());
-import { EditorSelection, EditorState, type Extension, type StateField } from '@codemirror/state';
+import { ChangeSet, Compartment, EditorSelection, EditorState, type Extension, type StateField } from '@codemirror/state';
 import type { DecorationSet } from '@codemirror/view';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
@@ -11,7 +11,8 @@ import { mathBlock } from './math.ts';
 import { highlight } from './highlight.ts';
 import { footnote } from './footnote.ts';
 import {
-  type BlockWidgets, buildMath, buildMermaid, buildSvg, buildTables, mathField, mermaidField, svgField, tableField,
+  type BlockWidgets, blockFieldProbe, buildMath, buildMermaid, buildSvg, buildTables, mathField, mermaidField, svgField,
+  tableField,
 } from './decorations.ts';
 
 // The block widgets (tables, math, diagrams, SVG) live in state fields over the
@@ -52,9 +53,21 @@ function described(set: DecorationSet, state: EditorState): string[] {
   return out;
 }
 
+// A fresh build that also reads the blocks each field's skip list passes over.
+function everyBlock(build: (s: EditorState) => DecorationSet, state: EditorState): DecorationSet {
+  blockFieldProbe.everyBlock = true;
+  try {
+    return build(state);
+  } finally {
+    blockFieldProbe.everyBlock = false;
+  }
+}
+
 function sameAsFresh(state: EditorState, why: string): void {
   for (const [name, field, build] of FIELDS) {
-    assert.deepEqual(described(state.field(field).deco, state), described(build(state), state), `${name}, ${why}`);
+    const fresh = described(build(state), state);
+    assert.deepEqual(described(state.field(field).deco, state), fresh, `${name}, ${why}`);
+    assert.deepEqual(described(everyBlock(build, state), state), fresh, `${name} skipped a block it draws in, ${why}`);
   }
 }
 
@@ -99,23 +112,131 @@ test('kept up to date edit by edit, the block widgets match a fresh build', () =
   }
 });
 
-test('typing away from a table keeps the table widget it had', () => {
-  const doc = `${'Some paragraph text.\n\n'.repeat(20)}| a | b |\n|---|---|\n| 1 | $2$ |\n\n$$\nx\n$$\n\n${'More text.\n\n'.repeat(20)}`;
-  let state = create(doc);
+test('remote edits, several cursors, read mode and a half-parsed tree: still a fresh build', () => {
+  // The edits a peer makes leave the caret where it was, a transaction can
+  // change several places at once, and the parser may not have reached the
+  // end. Every one of those keeps or drops blocks differently.
+  const readOnly = new Compartment();
+  for (const start of [3, 101, 2024]) {
+    let seed = start;
+    const rnd = (n: number): number => { seed = (seed * 16807) % 2147483647; return seed % n; };
+    const doc = Array.from({ length: 60 }, () => {
+      const block = BLOCKS[rnd(BLOCKS.length)];
+      return rnd(4) === 0 ? block.replace(/^/gm, ' '.repeat(1 + rnd(3))) : block;
+    }).join(rnd(2) ? '\n\n' : '\n');
+    let state = create(doc, [readOnly.of([]), EditorState.allowMultipleSelections.of(true)]);
+    let ro = false;
+    for (let step = 0; step < 400; step++) {
+      const len = state.doc.length;
+      const at = (): number => rnd(len + 1);
+      const kind = rnd(7);
+      let spec;
+      if (kind === 0) {
+        // A peer types or deletes; the local caret stays.
+        const from = at();
+        spec = rnd(2)
+          ? { changes: { from, insert: EDITS[rnd(EDITS.length)] } }
+          : { changes: { from, to: Math.min(len, from + 1 + rnd(30)) } };
+      } else if (kind === 1) {
+        // Several changes in one transaction, a paste of whole blocks among them.
+        const cuts = Array.from({ length: 2 + rnd(3) }, at).sort((a, b) => a - b);
+        const changes = ChangeSet.of(
+          cuts.map((from, i) => (i % 2 ? { from, insert: BLOCKS[rnd(BLOCKS.length)] } : { from, insert: EDITS[rnd(EDITS.length)] })),
+          len,
+        );
+        spec = { changes };
+      } else if (kind === 2) {
+        const ranges = Array.from({ length: 1 + rnd(3) }, () => {
+          const a = at();
+          return EditorSelection.range(a, Math.min(len, a + rnd(40)));
+        });
+        spec = { selection: EditorSelection.create(ranges) };
+      } else if (kind === 3) {
+        ro = !ro;
+        spec = { effects: readOnly.reconfigure(ro ? EditorState.readOnly.of(true) : []) };
+      } else {
+        const from = at();
+        spec = { changes: { from, insert: EDITS[rnd(EDITS.length)] }, selection: EditorSelection.cursor(from) };
+      }
+      state = state.update(spec).state;
+      if (rnd(3)) {
+        ensureSyntaxTree(state, state.doc.length, 5000);
+      } else {
+        // Leave the rest to a later parse, as the editor does in a long document.
+        ensureSyntaxTree(state, Math.min(state.doc.length, at() + 1), 5000);
+      }
+      state = state.update({}).state;
+      sameAsFresh(state, `seed ${start}, step ${step}`);
+    }
+  }
+});
+
+test('swapping the parser\'s configuration builds every block again', () => {
+  // A reconfigure can change how a block parses without moving it, and leaves
+  // the changes empty: nothing may be kept across it.
+  const lang = new Compartment();
+  const withMath = markdown({ base: markdownLanguage, extensions: [mathBlock, footnote] });
+  let state = EditorState.create({
+    doc: 'Intro.\n\nText with $x^2$ inline.\n\n$$\ny\n$$\n',
+    selection: EditorSelection.cursor(0),
+    extensions: [lang.of(withMath), FIELDS.map(([, field]) => field)],
+  });
+  ensureSyntaxTree(state, state.doc.length, 5000);
+  state = state.update({}).state;
+  assert.ok(state.field(mathField).deco.size > 0);
+  state = state.update({ effects: lang.reconfigure(markdown({ base: markdownLanguage, extensions: [footnote] })) }).state;
+  ensureSyntaxTree(state, state.doc.length, 5000);
+  state = state.update({}).state;
+  sameAsFresh(state, 'after dropping the math extension');
+  assert.equal(state.field(mathField).deco.size, 0);
+});
+
+test('typing away from the widgets keeps every widget it had', () => {
+  const svg = '<svg width="4" height="4"><rect width="4" height="4"/></svg>';
+  const doc = `${'Some paragraph text.\n\n'.repeat(20)}| a | b |\n|---|---|\n| 1 | $2$ |\n\n$$\nx\n$$\n\n`
+    + `Inline $y$ here.\n\n\`\`\`mermaid\ngraph TD\n  A --> B\n\`\`\`\n\n  ${svg}\n\n${'More text.\n\n'.repeat(20)}`;
   const widgets = (s: EditorState): unknown[] => FIELDS.flatMap(([, field]) => {
     const out: unknown[] = [];
     s.field(field).deco.between(0, s.doc.length, (_f, _t, d) => { out.push(d.spec.widget); });
     return out;
   });
-  const before = widgets(state);
-  assert.equal(before.length, 2, 'a table and a $$ block');
-  for (let i = 0; i < 5; i++) {
-    state = state.update({ changes: { from: 5 + i, insert: 'x' }, selection: EditorSelection.cursor(6 + i) }).state;
+  for (const remote of [false, true]) {
+    let state = create(doc);
+    if (remote) state = state.update({ selection: EditorSelection.cursor(state.doc.length - 3) }).state;
+    const before = widgets(state);
+    assert.equal(before.length, 5, 'a table, a $$ block, inline math, a diagram and an SVG');
+    for (let i = 0; i < 5; i++) {
+      // Typed here, or a peer's edit that leaves the caret at the end.
+      state = state.update(remote
+        ? { changes: { from: 5 + i, insert: 'x' } }
+        : { changes: { from: 5 + i, insert: 'x' }, selection: EditorSelection.cursor(6 + i) }).state;
+    }
+    state = state.update({ selection: EditorSelection.cursor(state.doc.length - 3) }).state;
+    const after = widgets(state);
+    assert.equal(after.length, 5);
+    after.forEach((w, i) => assert.equal(w, before[i], `widget ${i} is the same, not built again (remote: ${remote})`));
   }
-  state = state.update({ selection: EditorSelection.cursor(state.doc.length - 3) }).state;
-  const after = widgets(state);
-  assert.equal(after.length, 2);
-  after.forEach((w, i) => assert.equal(w, before[i], 'the same widget, not built again'));
+});
+
+test('a keystroke or caret move builds only the blocks it touched', () => {
+  // Counted rather than timed: a lost skip list or lost reuse shows as blocks
+  // built that nothing touched.
+  const doc = Array.from({ length: 1000 }, (_, i) => (i % 50 === 25 ? '| a |\n|---|\n| $b$ |' : `Paragraph ${i}.`)).join('\n\n');
+  let state = create(doc);
+  const builds = (spec: Parameters<EditorState['update']>[0]): number => {
+    blockFieldProbe.builds = 0;
+    state = state.update(spec).state;
+    return blockFieldProbe.builds;
+  };
+  const mid = state.doc.line(Math.floor(state.doc.lines / 2)).from;
+  // The math and SVG fields read paragraphs (one may hold either); tables and
+  // diagrams never do. The block holding the caret is built every time.
+  assert.equal(builds({ selection: EditorSelection.cursor(mid) }), 4, 'caret from the first paragraph into another');
+  assert.equal(builds({ changes: { from: mid, insert: 'x' }, selection: EditorSelection.cursor(mid + 1) }), 2, 'a keystroke');
+  const next = state.doc.lineAt(mid).to + 2;
+  assert.equal(builds({ selection: EditorSelection.cursor(next) }), 4, 'caret to the next paragraph');
+  assert.equal(builds({ changes: { from: 3, insert: 'y' } }), 4, 'a peer\'s keystroke far from the caret');
+  assert.equal(builds({}), 0, 'nothing changed');
 });
 
 test('read mode still rebuilds, so footnote numbers in a table follow remote edits', () => {

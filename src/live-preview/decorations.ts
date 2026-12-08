@@ -928,6 +928,9 @@ const NO_FENCE = new RegExp(`^(?:${LEAF.replace('FencedCode|', '')}|${PROSE}|Mat
 const NO_MATH = new RegExp(`^(?:${LEAF}|Table)$`);
 const NOT_SVG = /^(?!HTMLBlock$|Paragraph$)/;
 
+/** For tests: count the blocks built, or read every block despite the skip lists. */
+export const blockFieldProbe = { builds: 0, everyBlock: false };
+
 /**
  * Run `build` over each top-level block, or reuse what it built last time.
  *
@@ -964,7 +967,7 @@ function eachBlock(
   const cursor = tree.topNode.cursor();
   for (let more = cursor.firstChild(); more; more = cursor.nextSibling()) {
     const { name, from, to } = cursor;
-    if (skip.test(name)) continue;
+    if (!blockFieldProbe.everyBlock && skip.test(name)) continue;
     // Up to three spaces of indent come before an indented block, and the SVG
     // reveal reaches back over them.
     const edited = rangeHasSelection(state, Math.max(0, from - 3), to);
@@ -976,6 +979,7 @@ function eachBlock(
       made = old.made;
     } else {
       const out: Range<Decoration>[] = [];
+      blockFieldProbe.builds++;
       build(cursor.node, out);
       made = out.map((r) => [r.from - from, r.to - from, r.value]);
     }
@@ -1024,7 +1028,9 @@ function blockField(build: (state: EditorState, prev?: Prev) => BlockWidgets): S
     create: (state) => build(state),
     update: (value, tr) => (
       tr.docChanged || tr.selection || treeOrModeChanged(tr.startState, tr.state)
-        ? build(tr.state, { kept: value.kept, changes: tr.changes })
+        // A new configuration can parse a block differently without moving it:
+        // keep nothing across one.
+        ? build(tr.state, tr.reconfigured ? undefined : { kept: value.kept, changes: tr.changes })
         : value
     ),
     provide: (field) => EditorView.decorations.from(field, (value) => value.deco),
