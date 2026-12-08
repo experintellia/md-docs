@@ -953,7 +953,10 @@ function eachBlock(
   const before = new Map<number, KeptBlock>();
   if (reuse) {
     for (const block of prev.kept) {
-      if (prev.changes.touchesRange(block.from, block.to)) continue;
+      // From up to three characters before it, as for the selection below: an
+      // indented SVG's image starts at the line, and an edit in the indent
+      // moves the block without touching it.
+      if (prev.changes.touchesRange(Math.max(0, block.from - 3), block.to)) continue;
       const from = prev.changes.mapPos(block.from);
       before.set(from, { ...block, from, to: prev.changes.mapPos(block.to) });
     }

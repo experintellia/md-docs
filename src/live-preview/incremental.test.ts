@@ -128,3 +128,22 @@ test('read mode still rebuilds, so footnote numbers in a table follow remote edi
   state = state.update({}).state;
   sameAsFresh(state, 'read mode, after a remote edit renumbers');
 });
+
+test('an edit in an indented SVG\'s indent moves the image with it', () => {
+  // The image starts at the line, before the indent. A peer's edit there, the
+  // caret far away, left the kept image a space off: the indent showing above
+  // it, or the line break before it swallowed.
+  const svg = '<svg viewBox="0 0 1 1"><rect width="1" height="1"/></svg>';
+  for (const [doc, change] of [
+    [`para\n\n  ${svg}\n\ntail`, { from: 6, insert: ' ' }],
+    [`para\n\n  ${svg}\n\ntail`, { from: 6, to: 7 }],
+    [`  ${svg}\n\ntail`, { from: 0, to: 1 }],
+  ] as const) {
+    let state = create(doc);
+    state = state.update({ selection: EditorSelection.cursor(state.doc.length) }).state;
+    state = state.update({ changes: change }).state;
+    ensureSyntaxTree(state, state.doc.length, 5000);
+    state = state.update({}).state;
+    sameAsFresh(state, `${JSON.stringify(change)} in ${JSON.stringify(doc.slice(0, 12))}`);
+  }
+});
