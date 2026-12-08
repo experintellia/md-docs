@@ -59,7 +59,21 @@ export interface History {
    * chat's title current; it names no one.
    */
   resend(serializedYjsUpdate: string, document: string): void;
+  /**
+   * For each client, how far its edits reach in the chat log without a gap:
+   * what a peer holding only the log can apply. Pending batches count, so an
+   * edit the log holds but cannot apply yet is not reported missing.
+   */
+  chatStateVector(): Map<number, number>;
   onChange(cb: () => void): void;
+  /**
+   * A status update that edits no document: no info line, no summary, nothing in
+   * the timeline. For state that belongs to a person rather than the text (read
+   * mode). Peers get it through onSilent, replays included; a listener that
+   * registers late is first handed the ones already seen.
+   */
+  sendSilent(payload: SilentPayload): void;
+  onSilent(cb: (payload: SilentPayload) => void): void;
   /**
    * Resolves once the channel's startup replay has been delivered (webxdc's
    * setUpdateListener promise, which y-webxdc discards). Resolves immediately
@@ -67,6 +81,9 @@ export interface History {
    */
   replayed(): Promise<void>;
 }
+
+/** A silent update's payload: the fields are the caller's own. */
+type SilentPayload = { [key: string]: unknown };
 
 interface Record {
   t: number;
@@ -192,6 +209,12 @@ export function setupHistory(real: typeof window.webxdc): History {
   // version is always exact. Good enough for a timeline; revisit only if it bites.
   const records: Record[] = [];
   const listeners: Array<() => void> = [];
+  const silentListeners: Array<(payload: SilentPayload) => void> = [];
+  // Every silent update so far, for a listener that registers after the replay
+  // began: the provider calls setUpdateListener before anyone can call
+  // onSilent, and a messenger may replay inside that call.
+  // ponytail: kept for the session; they are a few bytes each, one per toggle.
+  const silentSeen: SilentPayload[] = [];
   const emit = (): void => {
     for (const cb of listeners) {
       try {
@@ -269,6 +292,18 @@ export function setupHistory(real: typeof window.webxdc): History {
           poison.pending = id;
           writePoison(poison);
         }
+        // Not a document batch: hand it to the silent listeners. Not recorded —
+        // it is not part of the timeline.
+        if (blob === null && p && typeof p === 'object') {
+          silentSeen.push(p as SilentPayload);
+          for (const silent of silentListeners) {
+            try {
+              silent(p as SilentPayload);
+            } catch (err) {
+              console.error('history: a silent-update listener failed', err);
+            }
+          }
+        }
         // The provider first: history is bookkeeping, and a throw from one of
         // our onChange listeners must not stop the document itself from syncing.
         try {
@@ -329,6 +364,27 @@ export function setupHistory(real: typeof window.webxdc): History {
     return text;
   };
 
+  // Per client, the clock ranges the log holds, sorted and merged. Scanned
+  // forward on demand, like the timeline: a batch is decoded once.
+  const held = new Map<number, Array<[number, number]>>();
+  let scanned = 0;
+  const hold = (client: number, from: number, to: number): void => {
+    let ranges = held.get(client);
+    if (!ranges) held.set(client, (ranges = []));
+    // Usually the next range of a client follows its last one: search from the end.
+    let i = ranges.length;
+    while (i > 0 && ranges[i - 1][0] > from) i--;
+    ranges.splice(i, 0, [from, to]);
+    // Merge what now touches or overlaps. A client's list stays short (one
+    // range, plus one per gap), so a pass over it is cheap.
+    for (let j = 0; j < ranges.length - 1;) {
+      if (ranges[j][1] >= ranges[j + 1][0]) {
+        ranges[j][1] = Math.max(ranges[j][1], ranges[j + 1][1]);
+        ranges.splice(j + 1, 1);
+      } else j++;
+    }
+  };
+
   return {
     webxdc,
     versions: () => {
@@ -382,7 +438,33 @@ export function setupHistory(real: typeof window.webxdc): History {
       const payload: HistPayload = { serializedYjsUpdate, t: Date.now(), author, resent: true };
       (real.sendUpdate as typeof real.sendUpdate)({ payload, document } as never, '');
     },
+    chatStateVector: () => {
+      for (; scanned < records.length; scanned++) {
+        let structs;
+        try {
+          // Reads the structs without applying them. Safe from the poison
+          // guard's abort: a batch is only recorded once the provider survived it.
+          structs = Y.decodeUpdateV2(toUint8Array(records[scanned].blob)).structs;
+        } catch {
+          continue; // undecodable: holds nothing a peer could apply either
+        }
+        // A Skip is a gap inside a merged batch: those clocks are not held.
+        for (const s of structs) if (!(s instanceof Y.Skip)) hold(s.id.client, s.id.clock, s.id.clock + s.length);
+      }
+      const sv = new Map<number, number>();
+      for (const [client, ranges] of held) if (ranges[0][0] === 0) sv.set(client, ranges[0][1]);
+      return sv;
+    },
     onChange: (cb) => { listeners.push(cb); },
+    // Straight to the real sendUpdate, like resend: no t/author stamp, which
+    // would make the update look like a batch of the timeline.
+    sendSilent: (payload) => {
+      (real.sendUpdate as typeof real.sendUpdate)({ payload } as never, '');
+    },
+    onSilent: (cb) => {
+      for (const p of silentSeen) cb(p);
+      silentListeners.push(cb);
+    },
     replayed: () => replayed,
   };
 }

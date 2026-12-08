@@ -111,6 +111,29 @@ test("a watcher's own edit on top of a lost one reaches others once the watcher 
   expect(await chat(carol)).toEqual(['bob info summary', 'bob re-sent']);
 });
 
+test("a watcher's own edit on top of a lost one reaches others while the watcher stays open", async ({ page, context }) => {
+  await open(page, 'alice', losing('alice'));
+  const bob = await context.newPage();
+  await bob.clock.install(); // the pass-on waits a minute or two
+  await open(bob, 'bob');
+  await realtimeUp(bob);
+  await write(page, 'hello');
+  await expect(editor(bob)).toContainText('hello');
+  await page.close();
+  await typeAtEnd(bob, ' world');
+  await bob.clock.runFor(15_000); // his autosave sends his edit, which builds on alice's
+
+  const carol = await context.newPage();
+  await open(carol, 'carol');
+  await expect.poll(() => chat(carol)).toEqual(['bob info summary']);
+  await expect(editor(carol)).not.toContainText('world');
+
+  // One check notes alice's text missing from the chat, the next passes it on.
+  await bob.clock.runFor(250_000);
+  await expect(editor(carol)).toContainText('hello world'); // bob's cursor shows too
+  expect(await chat(carol)).toEqual(['bob info summary', 'bob re-sent']);
+});
+
 test('our own edits whose send was lost go out again under our name', async ({ page, context }) => {
   await open(page, 'bob', losing('bob'));
   await write(page, 'mine');

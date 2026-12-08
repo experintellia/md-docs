@@ -354,3 +354,84 @@ test('commonEnds finds the same ends a character-by-character scan does', async 
   assert.deepEqual(commonEnds('', ''), { p: 0, s: 0 });
   assert.deepEqual(commonEnds('x'.repeat(1000), 'x'.repeat(1000)), { p: 1000, s: 0 });
 });
+
+test('a silent update reaches onSilent, stays out of the timeline, and carries no edit info', () => {
+  let listener: ((u: { payload: Record<string, unknown> }) => void) | undefined;
+  const sent: Array<Record<string, unknown>> = [];
+  const real = {
+    selfName: 'Alice',
+    setUpdateListener: (cb: (u: { payload: Record<string, unknown> }) => void) => {
+      listener = cb;
+      return Promise.resolve();
+    },
+    sendUpdate: (u: Record<string, unknown>) => { sent.push(u); },
+  } as unknown as typeof window.webxdc;
+  const history = setupHistory(real);
+  history.webxdc.setUpdateListener(() => {});
+  const heard: Array<Record<string, unknown>> = [];
+  history.onSilent((p) => heard.push(p));
+
+  const readMode = { addr: 'alice@example.com', on: true };
+  history.sendSilent({ readMode });
+  assert.deepEqual(sent, [{ payload: { readMode } }], 'no info, summary, or timeline stamp');
+
+  listener!({ payload: { readMode } });
+  assert.deepEqual(heard, [{ readMode }]);
+  assert.deepEqual(history.versions(), [], 'not a version');
+});
+
+test('silent updates replayed before onSilent is registered still reach it', () => {
+  // The provider registers first and a messenger may replay synchronously
+  // inside that call, before read mode has subscribed.
+  const real = {
+    selfName: 'Alice',
+    setUpdateListener: (cb: (u: { payload: Record<string, unknown> }) => void) => {
+      cb({ payload: { readMode: { n: 1 } } });
+      cb({ payload: { readMode: { n: 2 } } });
+      return Promise.resolve();
+    },
+    sendUpdate: () => {},
+  } as unknown as typeof window.webxdc;
+  const history = setupHistory(real);
+  history.webxdc.setUpdateListener(() => {});
+  const heard: Array<Record<string, unknown>> = [];
+  history.onSilent((p) => heard.push(p));
+  assert.deepEqual(heard, [{ readMode: { n: 1 } }, { readMode: { n: 2 } }], 'in the order received');
+});
+
+test('chatStateVector counts each client up to its first gap, pending batches and merged gaps included', () => {
+  const alice = new Y.Doc();
+  const bob = new Y.Doc();
+  const at = alice.getText('codemirror');
+  const batches: Uint8Array[] = [];
+  const step = (doc: Y.Doc, edit: () => void): Uint8Array => {
+    const sv = Y.encodeStateVector(doc);
+    edit();
+    return Y.encodeStateAsUpdateV2(doc, sv);
+  };
+  const a1 = step(alice, () => at.insert(0, 'ab'));     // alice 0..2
+  const a2 = step(alice, () => at.insert(2, 'cd'));     // alice 2..4: lost
+  const a3 = step(alice, () => at.insert(4, 'ef'));     // alice 4..6
+  Y.applyUpdateV2(bob, Y.encodeStateAsUpdateV2(alice));
+  const b1 = step(bob, () => bob.getText('codemirror').insert(6, 'g')); // bob 0..1, on top of all of alice's
+  batches.push(a1, b1, Y.mergeUpdatesV2([a3]));
+  // A merged batch across alice's gap holds a Skip where a2 is.
+  batches.push(Y.mergeUpdatesV2([a1, a3]));
+
+  let listener: ((u: { payload: Record<string, unknown> }) => void) | undefined;
+  const history = setupHistory({
+    selfName: 'Carol',
+    setUpdateListener: (cb: typeof listener) => { listener = cb; return Promise.resolve(); },
+    sendUpdate: () => {},
+  } as unknown as typeof window.webxdc);
+  history.webxdc.setUpdateListener(() => {});
+  const b64 = (u: Uint8Array): string => Buffer.from(u).toString('base64');
+  for (const u of batches) listener!({ payload: { serializedYjsUpdate: b64(u) } });
+
+  const sv = history.chatStateVector();
+  assert.equal(sv.get(alice.clientID), 2, 'alice stops at the lost batch, though a later one landed');
+  assert.equal(sv.get(bob.clientID), 1, "bob's pending batch counts: the chat holds it");
+
+  listener!({ payload: { serializedYjsUpdate: b64(a2) } }); // the lost batch turns up after all
+  assert.equal(history.chatStateVector().get(alice.clientID), 6, 'the gap closes, ranges merge');
+});

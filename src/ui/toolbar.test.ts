@@ -15,6 +15,8 @@ window.matchMedia = (): MediaQueryList =>
 
 const { mountToolbar } = await import('./toolbar.ts');
 const { createEditor } = await import('../editor.ts');
+const { createReadModePref } = await import('../read-mode.ts');
+const { createChatLog } = await import('../test-chat-log.ts');
 const { runScopeHandlers } = await import('@codemirror/view');
 after(() => GlobalRegistrator.unregister());
 
@@ -44,6 +46,12 @@ function reset(): HTMLElement {
   return document.createElement('div');
 }
 
+function btnByLabel(container: HTMLElement, label: string): HTMLButtonElement {
+  const btn = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  assert.ok(btn, `button "${label}" should exist`);
+  return btn;
+}
+
 function btnByTitle(container: HTMLElement, title: string): HTMLButtonElement {
   const btn = container.querySelector<HTMLButtonElement>(`button[title="${title}"]`);
   assert.ok(btn, `button "${title}" should exist`);
@@ -68,11 +76,11 @@ test('mountToolbar builds the 9 command buttons with title + aria-label', () => 
   mountToolbar(container, view);
 
   for (const title of COMMAND_TITLES) {
-    const btn = btnByTitle(container, title);
-    assert.equal(btn.getAttribute('aria-label'), title);
+    const btn = btnByLabel(container, title);
+    assert.ok(btn.title.startsWith(title));
   }
   // Only strikethrough steps aside where the toolbar is short of room (main.css).
-  assert.deepEqual([...container.querySelectorAll('.md-tool-wide')].map((b) => b.getAttribute('title')), ['Strikethrough']);
+  assert.deepEqual([...container.querySelectorAll('.md-tool-wide')].map((b) => b.getAttribute('aria-label')), ['Strikethrough']);
   // The commands in their own scroller, then theme + help at the end.
   assert.equal(container.querySelectorAll('.md-tool-cmds .md-tool-cmd').length, COMMAND_TITLES.length);
   assert.ok(btnByTitle(container, 'Toggle dark / light theme'));
@@ -84,7 +92,7 @@ test('Bold button wraps the selection in **…**', () => {
   const { view, doc } = makeView('ab', 0, 2); // whole word selected
   mountToolbar(container, view);
 
-  btnByTitle(container, 'Bold').dispatchEvent(
+  btnByLabel(container, 'Bold').dispatchEvent(
     new window.Event('mousedown', { bubbles: true, cancelable: true }),
   );
   assert.equal(doc(), '**ab**');
@@ -94,7 +102,7 @@ test('Italic button wraps the selection in *…*', () => {
   const container = reset();
   const { view, doc } = makeView('ab', 0, 2);
   mountToolbar(container, view);
-  btnByTitle(container, 'Italic').dispatchEvent(
+  btnByLabel(container, 'Italic').dispatchEvent(
     new window.Event('mousedown', { bubbles: true, cancelable: true }),
   );
   assert.equal(doc(), '*ab*');
@@ -104,7 +112,7 @@ test('a command button runs once per press, from a pointer, keyboard or screen r
   const container = reset();
   const { view, doc } = makeView('ab', 0, 2);
   mountToolbar(container, view);
-  const bold = btnByTitle(container, 'Bold');
+  const bold = btnByLabel(container, 'Bold');
   const down = (): boolean => bold.dispatchEvent(
     new window.MouseEvent('mousedown', { bubbles: true, cancelable: true }),
   );
@@ -177,7 +185,7 @@ test('read mode stops input, renders the caret line, and hides the edit buttons'
     assert.equal(toggle.getAttribute('aria-pressed'), 'true');
     assert.ok(container.classList.contains('reading'));
     for (const title of COMMAND_TITLES) {
-      assert.ok(btnByTitle(container, title).classList.contains('md-tool-cmd'), `${title} hides`);
+      assert.ok(btnByLabel(container, title).classList.contains('md-tool-cmd'), `${title} hides`);
     }
     assert.ok(link(), 'read mode: the caret line renders, so the link is tappable');
     const box = view.contentDOM.querySelector<HTMLInputElement>('.md-task-checkbox')!;
@@ -243,7 +251,10 @@ test('going into read mode takes our caret off peers\' screens', () => {
   const ydoc = new Y.Doc();
   const ytext = ydoc.getText('t');
   const awareness = new Awareness(ydoc);
-  const collab = { ydoc, ytext, awareness, undoManager: new Y.UndoManager(ytext) } as unknown as Collab;
+  const collab = {
+    ydoc, ytext, awareness, undoManager: new Y.UndoManager(ytext),
+    readMode: createReadModePref(createChatLog().link('me@example.com'), 0),
+  } as unknown as Collab;
   const view = createEditor(document.body, '', [], collab);
   try {
     mountToolbar(container, view, collab);
@@ -265,7 +276,10 @@ test('in read mode the browser’s own undo changes nothing', () => {
   const ydoc = new Y.Doc();
   const ytext = ydoc.getText('t');
   const awareness = new Awareness(ydoc);
-  const collab = { ydoc, ytext, awareness, undoManager: new Y.UndoManager(ytext) } as unknown as Collab;
+  const collab = {
+    ydoc, ytext, awareness, undoManager: new Y.UndoManager(ytext),
+    readMode: createReadModePref(createChatLog().link('me@example.com'), 0),
+  } as unknown as Collab;
   const view = createEditor(document.body, '', [], collab);
   const nativeUndo = (): void => {
     view.contentDOM.dispatchEvent(new window.InputEvent('beforeinput', {
@@ -287,6 +301,72 @@ test('in read mode the browser’s own undo changes nothing', () => {
     view.destroy();
     awareness.destroy(); // its timer would keep the test process alive
     ydoc.destroy();
+  }
+});
+
+/** One device of `me`, on the chat's log. Its editor has its own text; only the
+ *  read-mode choice is shared, through the log. */
+function device(chat: ReturnType<typeof createChatLog>, me: string): {
+  view: EditorView;
+  container: HTMLElement;
+  destroy(): void;
+} {
+  const container = document.createElement('div');
+  const ydoc = new Y.Doc();
+  const ytext = ydoc.getText('codemirror');
+  const awareness = new Awareness(ydoc);
+  const collab = {
+    ydoc, ytext, awareness, undoManager: new Y.UndoManager(ytext),
+    readMode: createReadModePref(chat.link(me), 0),
+  } as unknown as Collab;
+  const view = createEditor(document.body, '', [], collab);
+  mountToolbar(container, view, collab);
+  return {
+    view,
+    container,
+    destroy() {
+      view.destroy();
+      awareness.destroy(); // its timer would keep the test process alive
+      ydoc.destroy();
+    },
+  };
+}
+
+const tick = (ms = 0): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+test('read mode is per viewer, and follows them to each device they open', async () => {
+  reset();
+  const chat = createChatLog();
+  const phone = device(chat, 'alice@example.com');
+  const laptop = device(chat, 'alice@example.com');
+  const bobPhone = device(chat, 'bob@example.com');
+  const reading = (d: { view: EditorView }): boolean => d.view.state.readOnly;
+  try {
+    await tick();
+    btnByTitle(phone.container, 'Toggle read / edit mode').click();
+    await tick();
+    assert.equal(reading(laptop), true, 'alice’s laptop opens the way she left the phone');
+    assert.equal(reading(bobPhone), false, 'bob’s choice is his own, and he has not picked one');
+
+    btnByTitle(laptop.container, 'Toggle read / edit mode').click();
+    await tick();
+    assert.equal(reading(phone), false, 'a change on one device reaches her others');
+
+    // A device opened later starts from the stored choice, not from edit mode.
+    btnByTitle(phone.container, 'Toggle read / edit mode').click();
+    await tick();
+    const tablet = device(chat, 'alice@example.com');
+    try {
+      await tick();
+      assert.equal(reading(tablet), true, 'a new device opens in read mode');
+      assert.ok(tablet.container.classList.contains('reading'));
+    } finally {
+      tablet.destroy();
+    }
+  } finally {
+    phone.destroy();
+    laptop.destroy();
+    bobPhone.destroy();
   }
 });
 
@@ -342,6 +422,38 @@ test('help button opens the overlay and the close button hides it', () => {
   btnByTitle(container, 'Help & markdown syntax').click();
   overlay.querySelector<HTMLButtonElement>('.help-back')!.click();
   assert.equal(overlay.hidden, true);
+});
+
+test('help lists the keyboard shortcuts', () => {
+  const container = reset();
+  const { view } = makeView('hi', 0, 0);
+  mountToolbar(container, view);
+  btnByTitle(container, 'Help & markdown syntax').click();
+  const rows = [...document.querySelectorAll('#help-overlay .help-keys tr')].map((tr) => ({
+    keys: [...tr.querySelectorAll('kbd')].map((k) => k.textContent),
+    label: tr.querySelector('td:last-child')!.textContent,
+  }));
+  const row = (label: string): string[] | undefined => rows.find((r) => r.label === label)?.keys;
+  // happy-dom is not a Mac: Ctrl, spelled out.
+  assert.deepEqual(row('Bold'), ['Ctrl+B']);
+  assert.deepEqual(row('Strikethrough'), ['Ctrl+Shift+X']);
+  assert.deepEqual(row('Inline code'), ['Ctrl+E']);
+  assert.deepEqual(row('Redo'), ['Ctrl+Y']);
+  assert.deepEqual(row('Indent or outdent a list item'), ['Tab', 'Shift+Tab']);
+});
+
+test('a command button with a shortcut shows it in its tooltip', () => {
+  const container = reset();
+  const { view } = makeView('hi', 0, 0);
+  mountToolbar(container, view);
+  const bold = btnByLabel(container, 'Bold');
+  assert.equal(bold.title, 'Bold (Ctrl+B)');
+  assert.equal(bold.getAttribute('aria-keyshortcuts'), 'Control+B');
+  assert.equal(btnByLabel(container, 'Indent list item').title, 'Indent list item (Tab)');
+  // Highlight has no shortcut: the plain title.
+  const hl = btnByLabel(container, 'Highlight');
+  assert.equal(hl.title, 'Highlight');
+  assert.equal(hl.hasAttribute('aria-keyshortcuts'), false);
 });
 
 test('Escape keydown closes an open help overlay', () => {

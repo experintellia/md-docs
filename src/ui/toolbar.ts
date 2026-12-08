@@ -35,26 +35,29 @@ import { faSvg, onPress, utilButton } from './icon.ts';
 import { trapFocus } from './modal.ts';
 import { historyButton } from './history-view.ts';
 import { isMobile } from '../peer-flags.ts';
+import { SHORTCUTS, ariaKeys, formatKey, keysOf } from './shortcuts.ts';
 import type { Collab } from '../collab.ts';
 
 interface Action {
   icon: () => Node;
   title: string;
   run: Command;
+  /** Its shortcut, as CodeMirror spells it (see shortcuts.ts). */
+  key?: string;
   /** Left out where the toolbar is short of room (touch, narrow windows). */
   wideOnly?: boolean;
 }
 
 const ACTIONS: Action[] = [
-  { icon: () => faSvg(faHeading), title: 'Heading (cycle level)', run: cycleHeading },
-  { icon: () => faSvg(faBold), title: 'Bold', run: toggleBold },
-  { icon: () => faSvg(faItalic), title: 'Italic', run: toggleItalic },
-  { icon: () => faSvg(faStrikethrough), title: 'Strikethrough', run: toggleStrikethrough, wideOnly: true },
+  { icon: () => faSvg(faHeading), title: 'Heading (cycle level)', run: cycleHeading, key: 'Mod-Shift-h' },
+  { icon: () => faSvg(faBold), title: 'Bold', run: toggleBold, key: 'Mod-b' },
+  { icon: () => faSvg(faItalic), title: 'Italic', run: toggleItalic, key: 'Mod-i' },
+  { icon: () => faSvg(faStrikethrough), title: 'Strikethrough', run: toggleStrikethrough, key: 'Mod-Shift-x', wideOnly: true },
   { icon: () => faSvg(faHighlighter), title: 'Highlight', run: toggleHighlight },
-  { icon: () => faSvg(faListUl), title: 'Bullet list', run: toggleBullet },
-  { icon: () => faSvg(faSquareCheck), title: 'Checklist item', run: toggleChecklist },
-  { icon: () => faSvg(faOutdent), title: 'Outdent list item', run: indentLess },
-  { icon: () => faSvg(faIndent), title: 'Indent list item', run: indentMore },
+  { icon: () => faSvg(faListUl), title: 'Bullet list', run: toggleBullet, key: 'Mod-Shift-8' },
+  { icon: () => faSvg(faSquareCheck), title: 'Checklist item', run: toggleChecklist, key: 'Mod-Shift-c' },
+  { icon: () => faSvg(faOutdent), title: 'Outdent list item', run: indentLess, key: 'Shift-Tab' },
+  { icon: () => faSvg(faIndent), title: 'Indent list item', run: indentMore, key: 'Tab' },
 ];
 
 /**
@@ -76,6 +79,10 @@ export function mountToolbar(container: HTMLElement, view: EditorView, collab?: 
   for (const action of ACTIONS) {
     const btn = utilButton(action.icon, action.title);
     btn.classList.add('md-tool-cmd'); // hidden in read mode, see readModeButton
+    if (action.key) {
+      btn.title = `${action.title} (${formatKey(action.key)})`;
+      btn.setAttribute('aria-keyshortcuts', ariaKeys(action.key));
+    }
     if (action.wideOnly) btn.classList.add('md-tool-wide');
     onPress(btn, () => {
       action.run(view);
@@ -91,7 +98,7 @@ export function mountToolbar(container: HTMLElement, view: EditorView, collab?: 
   const utils = [...(collab ? [historyButton(collab)] : []), themeButton(), helpButton()];
   const end = document.createElement('div');
   end.className = 'md-tool-end';
-  end.append(readModeButton(container, view), ...moreMenu(utils));
+  end.append(readModeButton(container, view, collab), ...moreMenu(utils));
   container.append(cmds, end);
   fadeScrolledEdges(cmds);
 
@@ -118,12 +125,16 @@ function fadeScrolledEdges(el: HTMLElement): void {
 
 /** Toggle read mode: the editor stops taking input and shows no source, so a
  *  tap on a link opens it. The editing buttons have nothing to act on there,
- *  so they step aside. Not persisted: every open starts in edit mode. */
-function readModeButton(container: HTMLElement, view: EditorView): HTMLButtonElement {
+ *  so they step aside. The choice is this viewer's and follows them to each of
+ *  their devices (see read-mode.ts); without a chat to sync through, it lasts
+ *  only as long as this page. */
+function readModeButton(container: HTMLElement, view: EditorView, collab?: Collab): HTMLButtonElement {
   const btn = utilButton(() => faSvg(faBookOpen), 'Toggle read / edit mode');
   btn.setAttribute('aria-pressed', 'false');
-  btn.addEventListener('click', () => {
-    const reading = container.classList.toggle('reading');
+  // Idempotent: a stored choice can arrive again while we are already there.
+  const show = (reading: boolean): void => {
+    if (view.state.readOnly === reading) return;
+    container.classList.toggle('reading', reading);
     setReadMode(view, reading);
     // Drop the keyboard on the way in. On the way out, leave focus alone: the
     // next tap puts the caret where the reader wants to edit.
@@ -131,7 +142,17 @@ function readModeButton(container: HTMLElement, view: EditorView): HTMLButtonEle
     btn.setAttribute('aria-pressed', String(reading));
     // Like the theme button: show the mode a tap switches to.
     btn.replaceChildren(faSvg(reading ? faPen : faBookOpen));
+  };
+  btn.addEventListener('click', () => {
+    const reading = !view.state.readOnly;
+    show(reading);
+    collab?.readMode.set(reading);
   });
+  if (collab) {
+    // Open in the mode last chosen, and follow later choices from another device.
+    collab.readMode.onChange(() => show(collab.readMode.get()));
+    show(collab.readMode.get());
+  }
   return btn;
 }
 
@@ -270,6 +291,12 @@ function buildHelp(): HTMLElement {
       </table>
       <p class="help-note">On a phone or in a narrow window, history, theme and
          help sit behind ${ico(faEllipsisVertical)}.</p>
+      <section class="help-keys-section">
+      <h2>Keyboard shortcuts</h2>
+      <table class="help-keys">
+        ${SHORTCUTS.map((s) => `<tr><td>${keysOf(s).map((k) => `<kbd>${formatKey(k)}</kbd>`).join(' ')}</td><td>${s.label}</td></tr>`).join('')}
+      </table>
+      </section>
     </div>`;
 
   const close = (): void => {

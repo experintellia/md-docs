@@ -531,3 +531,151 @@ test('typing while a slow replay finishes is saved to the device with the old dr
     localStorage.removeItem(DRAFT_KEY);
   }
 });
+
+// Issue #39: someone else's edit that reached us over realtime, while their own
+// send to the chat was lost. Our edits built on it reach the chat, but a peer
+// with only the chat log holds them back, waiting on the missing text. So
+// while the app stays open, other people's edits that stay missing from the
+// chat for a full check interval are passed on, quietly.
+
+/** A webxdc mock that, like a real client, echoes our own sends to the
+ *  listener, and lets a test deliver someone else's batch from the chat. */
+function liveWebxdc(): { sent: Sent[]; deliver: (blob: string) => void } {
+  const sent: Sent[] = [];
+  let listener: ((u: { payload: object }) => void) | undefined;
+  (window as unknown as { webxdc: unknown }).webxdc = {
+    selfAddr: 'bob@example.com',
+    selfName: 'Bob',
+    sendUpdate: (u: Sent) => {
+      sent.push(u);
+      listener?.({ payload: u.payload });
+    },
+    setUpdateListener: (cb: (u: { payload: object }) => void) => {
+      listener = cb;
+      return Promise.resolve();
+    },
+  };
+  return { sent, deliver: (blob) => listener?.({ payload: { serializedYjsUpdate: blob } }) };
+}
+
+// One pass-on check per macrotask, with the delay set to 0.
+const checks = async (n: number): Promise<void> => {
+  for (let i = 0; i < n; i++) await settle();
+};
+
+/** A watcher (bob) that got alice's 'hello' over realtime only, and then typed
+ *  ' world' after it; his own send reached the chat. */
+async function watcher(): Promise<{ collab: ReturnType<typeof createCollab>; live: ReturnType<typeof liveWebxdc>; alice: Y.Doc }> {
+  localStorage.removeItem(DRAFT_KEY);
+  const live = liveWebxdc();
+  const collab = createCollab(undefined, () => 0);
+  await settle();
+  const alice = new Y.Doc();
+  alice.getText(KEY).insert(0, 'hello');
+  Y.applyUpdate(collab.ydoc, Y.encodeStateAsUpdate(alice), collab.ydoc.clientID); // as realtime.ts does
+  collab.ytext.insert(5, ' world');
+  collab.provider.syncToChatPeers();
+  return { collab, live, alice };
+}
+
+const chatOnly = (sent: Sent[]): string => {
+  const doc = new Y.Doc();
+  for (const u of sent) Y.applyUpdateV2(doc, toUint8Array(u.payload.serializedYjsUpdate));
+  return doc.getText(KEY).toString();
+};
+
+test("someone else's edit the chat never got is passed on quietly while the app stays open", async () => {
+  const { live } = await watcher();
+  assert.equal(chatOnly(live.sent), '', 'before: a chat-only peer can show neither edit');
+
+  await checks(3);
+
+  const resent = live.sent.filter((u) => u.payload.resent);
+  assert.equal(resent.length, 1, 'passed on once');
+  assert.deepEqual([resent[0].info, resent[0].summary], [undefined, undefined], 'claiming nothing');
+  assert.equal(resent[0].document, 'hello world', 'the title stays current');
+  assert.equal(chatOnly(live.sent), 'hello world', 'now a chat-only peer shows both');
+  localStorage.removeItem(DRAFT_KEY);
+});
+
+test("nothing is passed on when the author's own send lands within a check interval", async () => {
+  const { live, alice } = await watcher();
+  await checks(1); // the first check only notes what is missing
+  live.deliver(snapshot(alice)); // alice's autosave reaches the chat
+  await checks(3);
+
+  assert.deepEqual(live.sent.filter((u) => u.payload.resent), [], 'no duplicate');
+  assert.equal(live.sent.length, 1, "only bob's own edit");
+  localStorage.removeItem(DRAFT_KEY);
+});
+
+test('our own edits are never passed on quietly, and typing alone starts no checks', async () => {
+  localStorage.removeItem(DRAFT_KEY);
+  const live = liveWebxdc();
+  const collab = createCollab(undefined, () => 0);
+  await settle();
+  collab.ytext.insert(0, 'mine');
+  await checks(3);
+  collab.ytext.insert(4, ' too'); // queued, not yet flushed
+  await checks(3);
+
+  assert.equal(live.sent.length, 0, 'our edits wait for our own send, under our name');
+  collab.provider.syncToChatPeers();
+  assert.equal(live.sent.length, 1);
+  assert.ok(live.sent[0].info);
+  localStorage.removeItem(DRAFT_KEY);
+});
+
+test('a gap in the chat that we cannot fill passes on nothing, and the checks stop', async () => {
+  // A chat-only device holds alice's batch after her lost one as pending. It
+  // has nothing to fill the gap with, so sending the pending part again helps
+  // no one, and did so every check for as long as the app was open.
+  localStorage.removeItem(DRAFT_KEY);
+  const live = liveWebxdc();
+  const collab = createCollab(undefined, () => 0);
+  await settle();
+  const alice = new Y.Doc();
+  const step = (edit: () => void): string => {
+    const sv = Y.encodeStateVector(alice);
+    edit();
+    return fromUint8Array(Y.encodeStateAsUpdateV2(alice, sv));
+  };
+  step(() => alice.getText(KEY).insert(0, 'X')); // lost
+  live.deliver(step(() => alice.getText(KEY).insert(1, 'ab')));
+  const dave = new Y.Doc();
+  dave.getText(KEY).insert(0, 'dave');
+  live.deliver(fromUint8Array(Y.encodeStateAsUpdateV2(dave))); // arms a check
+  await checks(10);
+
+  assert.equal(live.sent.length, 0, 'nothing passed on');
+  assert.equal(collab.ytext.toString(), 'dave');
+  localStorage.removeItem(DRAFT_KEY);
+});
+
+test('edits from others that arrived during the startup replay are checked once it ends', async () => {
+  localStorage.removeItem(DRAFT_KEY);
+  const sent: Sent[] = [];
+  let listener: ((u: { payload: object }) => void) | undefined;
+  let finish: () => void = () => {};
+  (window as unknown as { webxdc: unknown }).webxdc = {
+    selfAddr: 'bob@example.com',
+    selfName: 'Bob',
+    sendUpdate: (u: Sent) => { sent.push(u); listener?.({ payload: u.payload }); },
+    setUpdateListener: (cb: (u: { payload: object }) => void) => {
+      listener = cb;
+      return new Promise<void>((r) => { finish = r; }); // a slow replay
+    },
+  };
+  const collab = createCollab(undefined, () => 0);
+  const alice = new Y.Doc();
+  alice.getText(KEY).insert(0, 'hello'); // over realtime, during the replay; her send is lost
+  Y.applyUpdate(collab.ydoc, Y.encodeStateAsUpdate(alice), collab.ydoc.clientID);
+  finish();
+  await settle();
+  collab.ytext.insert(5, ' world');
+  collab.provider.syncToChatPeers();
+  await checks(4);
+
+  assert.equal(chatOnly(sent), 'hello world');
+  localStorage.removeItem(DRAFT_KEY);
+});
