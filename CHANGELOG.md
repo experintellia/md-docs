@@ -64,6 +64,9 @@ All notable changes to MD-Docs are documented here. This project adheres to
   progress bar shows; after 10 seconds the document appears regardless.
 
 ### Fixed
+- Scrolling back over formulas no longer typesets them again: each formula's
+  output is kept and copied, which takes about a fifth off the work of
+  scrolling through a math-heavy note.
 - The history panel opens faster and holds far less memory on a long-edited
   document. It rebuilt every version from the first edit each time it opened,
   and again for each edit arriving while open, keeping every version's full
