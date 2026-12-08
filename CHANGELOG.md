@@ -58,6 +58,11 @@ All notable changes to MD-Docs are documented here. This project adheres to
   progress bar shows; after 10 seconds the document appears regardless.
 
 ### Fixed
+- A document with a long edit history opens many times faster. The stored
+  edits used to be replayed into the open editor, one full redraw per saved
+  batch; they now load before the editor is built. On a phone-speed CPU a
+  58 KB document with 600 saved batches took 10 s to open and now takes about
+  1 s, and one of 232 KB with 2000 batches went from over a minute to about 3 s.
 - Clicking a link no longer closes the app on Delta Chat Desktop. y-webxdc
   answered the `beforeunload` that Desktop fires for its "Open link?" dialog
   by closing the window itself; that listener is no longer registered, and
