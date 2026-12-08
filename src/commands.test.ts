@@ -82,6 +82,20 @@ test('toggleItalic and toggleInlineCode use their markers', () => {
   assert.equal(run(toggleInlineCode, '`«ab»`').doc, 'ab');
 });
 
+test('inline code fences a selection that has backticks of its own', () => {
+  const code = (spec: string): string => show(run(toggleInlineCode, spec));
+  assert.equal(code('«a`b»'), '``«a`b»``');            // a longer fence than any run inside
+  assert.equal(code('«a``b»'), '```«a``b»```');
+  assert.equal(code('«`a`»'), '`` «`a`» ``');          // padded: a fence can't touch a backtick
+  assert.equal(code('« a »'), '` « a » `');          // padded: markdown would strip one space each side
+  // ...and the same selection unwraps again.
+  assert.equal(code('``«a`b»``'), '«a`b»');
+  assert.equal(code('`` «`a`» ``'), '«`a`»');
+  assert.equal(code('` « a » `'), '« a »');
+  // A fence of another length is not the selection's own.
+  assert.equal(code('``«a»`'), '```«a»``');
+});
+
 test('cycleHeading cycles none -> H1 -> H2 -> H3 -> none', () => {
   assert.equal(run(cycleHeading, 'hi|').doc, '# hi');
   assert.equal(run(cycleHeading, '# hi|').doc, '## hi');
@@ -339,6 +353,26 @@ test('code, math and link targets are never split by a marker', () => {
   assert.equal(bold('**[«text»](url)**'), '[«text»](url)');
   assert.equal(bold('«a\n```\ncode\n```\nb»'), '**«a**\n```\ncode\n```\n**b»**');
   assert.equal(bold('```\n«code»\n```'), '```\n«code»\n```');
+});
+
+// Toggling the same style twice must give back the document it started from.
+const twice = (cmd: Command, spec: string): string => run(cmd, show(run(cmd, spec))).doc;
+
+test('toggling twice undoes the first toggle', () => {
+  // The URL of a link that spans lines is not text to style.
+  assert.equal(twice(toggleBold, '[b«\nc](u) d»'), '[b\nc](u) d');
+  assert.equal(twice(toggleBold, '[«b\nc](u) d»'), '[b\nc](u) d');
+  // A literal marker next to the selection was the user's, not ours to remove.
+  assert.equal(twice(toggleBold, '«a»**,b**'), 'a**,b**');
+  assert.equal(twice(toggleItalic, '«a»*,b*'), 'a*,b*');
+  // A `~~` run must match its partner, so the literal one is escaped instead.
+  assert.equal(strike('«a»~~,b~~'), '~~«a»~~\\~\\~,b~~');
+  assert.equal(twice(toggleStrikethrough, '«a»~~,b~~'), 'a\\~\\~,b~~');
+});
+
+test('escapes added inside a selection stay inside it', () => {
+  assert.equal(bold('«**»'), '**«\\*\\*»**');
+  assert.equal(italic('x «*a» y'), 'x *«\\*a»* y');
 });
 
 // Enter as the keymap runs it: ours first, then defaultKeymap's plain newline

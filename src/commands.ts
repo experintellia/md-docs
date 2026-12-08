@@ -79,6 +79,7 @@ const BREAK = 2; // a styled run cannot cross it
 const OLD = 4; // a marker of the toggled style that is being replaced
 const ATOM = 8; // inside code, math, a URL: not markdown
 const SUB = 16; // the `~` of `~subscript~`, which nothing here draws as one
+const HIDDEN = 32; // a link's URL, title or label: not text a style applies to
 const PUNCT = /[\p{P}\p{S}]/u;
 
 /**
@@ -165,8 +166,15 @@ function styleRange(state: EditorState, range: SelectionRange, marker: string): 
   // Everything below works on [lo, hi): the lines of the selection and those
   // nodes, as one string with a flag byte and a styled-or-not byte per character.
   // Whole lines, so that what is next to a run can be looked at as well.
-  const lo = state.doc.lineAt(Math.min(from, ...old.map((s) => s.from))).from;
-  const hi = state.doc.lineAt(Math.max(to, ...old.map((s) => s.to))).to;
+  // (A loop, not Math.min(...old): a spread of every marker could overflow.)
+  let first = from;
+  let last = to;
+  for (const o of old) {
+    first = Math.min(first, o.from);
+    last = Math.max(last, o.to);
+  }
+  const lo = state.doc.lineAt(first).from;
+  const hi = state.doc.lineAt(last).to;
   const text = state.sliceDoc(lo, hi);
   const flags = new Uint8Array(text.length);
   const on = new Uint8Array(text.length);
@@ -191,6 +199,9 @@ function styleRange(state: EditorState, range: SelectionRange, marker: string): 
         return false;
       }
       if (ATOMS.has(n.name)) flag(n, ATOM);
+      if ((n.name === 'URL' || n.name === 'LinkTitle' || n.name === 'LinkLabel') && n.node.parent?.name === 'Link') {
+        flag(n, HIDDEN);
+      }
       if (n.name.endsWith('Mark')) flag(n, n.name === 'SubscriptMark' ? MARK | SUB : MARK);
       if (STYLE_NODES.has(n.name) && n.name !== type) {
         const open = n.node.firstChild;
@@ -215,7 +226,7 @@ function styleRange(state: EditorState, range: SelectionRange, marker: string): 
   let anyWord = false;
   let allWords = true;
   for (let i = from - lo; i < to - lo; i++) {
-    if (!/\S/.test(text[i]) || flags[i] & (MARK | BREAK)) continue;
+    if (!/\S/.test(text[i]) || flags[i] & (MARK | BREAK | HIDDEN)) continue;
     const word = !PUNCT.test(text[i]);
     if (i >= picked.from - lo && i < picked.to - lo) any = true;
     anyWord ||= word;
@@ -328,7 +339,25 @@ function styleRange(state: EditorState, range: SelectionRange, marker: string): 
     }
     let have = 0;
     while (have < marker.length && literal(pos - lo + (step < 0 ? -1 - have : have))) have++;
-    if (have < marker.length) changes.push({ from: pos, insert: marker.slice(have) });
+    // Unless another literal marker character further along the line could be
+    // its partner (`«a»**,b**`): then it belongs to the user's text, and
+    // taking it into our marker would lose it when the style is removed.
+    let partner = false;
+    for (let i = pos - lo + (step < 0 ? -1 - have : have); have && i >= 0 && i < text.length && text[i] !== '\n'; i += step) {
+      if (literal(i)) partner = true;
+    }
+    if (!partner) {
+      if (have < marker.length) changes.push({ from: pos, insert: marker.slice(have) });
+      return;
+    }
+    // A `*` run splits as markdown needs (`**a****,b**`). A `~~` or `==` run
+    // must match its partner's length, so there the literal run is escaped.
+    const escape = marker[0] !== '*';
+    if (step > 0) changes.push({ from: pos, insert: marker });
+    for (let i = pos - lo + (step < 0 ? -1 : 0); escape && literal(i); i += step) {
+      changes.push({ from: i + lo, to: i + lo + 1, insert: '\\' + text[i] });
+    }
+    if (step < 0) changes.push({ from: pos, insert: marker });
   };
   for (const s of styled) {
     // A colored highlight cut in two keeps its color on the far side too.
@@ -341,7 +370,9 @@ function styleRange(state: EditorState, range: SelectionRange, marker: string): 
       const lone = marker === '==' && text[i - 1] !== '=' && text[i + 1] !== '='
         && i !== s.from - lo && i !== s.to - lo - 1;
       if (text[i] === marker[0] && !(flags[i] & (MARK | ATOM)) && !lone) {
-        changes.push({ from: i + lo, insert: '\\' });
+        // As a replacement, not an insert: an insert at the selection's start
+        // would land before the opening marker when the selection is mapped.
+        changes.push({ from: i + lo, to: i + lo + 1, insert: '\\' + text[i] });
       }
     }
     place(s.to, startsAt.get(s.to), 1);
@@ -386,7 +417,53 @@ function highlightCaret(state: EditorState, range: SelectionRange): RangeChange 
 
 export const toggleHighlight = command((state, range) =>
   range.empty ? highlightCaret(state, range) : styleRange(state, range, '=='));
-export const toggleInlineCode = command((state, range) => wrapRange(state, range, '`'));
+/**
+ * Inline code on a selection: the fence is one backtick longer than the longest
+ * run of backticks inside, and padded with a space where the text starts or
+ * ends with a backtick (or with spaces on both sides, which markdown would
+ * strip). A selection inside such a fence of equal length on both sides is
+ * unwrapped again. A caret works as the other styles do.
+ */
+function codeRange(state: EditorState, range: SelectionRange): RangeChange {
+  if (range.empty) return wrapRange(state, range, '`');
+  const fenceAt = (pos: number, step: 1 | -1): { pad: boolean; fence: number } => {
+    let i = pos;
+    const pad = state.sliceDoc(...(step < 0 ? [i - 1, i] : [i, i + 1]) as [number, number]) === ' ';
+    if (pad) i += step;
+    let fence = 0;
+    while (state.sliceDoc(...(step < 0 ? [i - 1, i] : [i, i + 1]) as [number, number]) === '`') {
+      fence++;
+      i += step;
+    }
+    return { pad, fence };
+  };
+  const before = fenceAt(range.from, -1);
+  const after = fenceAt(range.to, 1);
+  if (before.fence > 0 && before.fence === after.fence && before.pad === after.pad) {
+    const outer = before.fence + (before.pad ? 1 : 0);
+    return {
+      changes: [
+        { from: range.from - outer, to: range.from },
+        { from: range.to, to: range.to + outer },
+      ],
+      range: EditorSelection.range(range.anchor - outer, range.head - outer),
+    };
+  }
+  const text = state.sliceDoc(range.from, range.to);
+  const longest = Math.max(0, ...(text.match(/`+/g) ?? []).map((r) => r.length));
+  const pad = /^`|`$/.test(text) || (/^ /.test(text) && / $/.test(text) && /\S/.test(text)) ? ' ' : '';
+  const open = '`'.repeat(longest + 1) + pad;
+  const close = pad + '`'.repeat(longest + 1);
+  return {
+    changes: [
+      { from: range.from, insert: open },
+      { from: range.to, insert: close },
+    ],
+    range: EditorSelection.range(range.anchor + open.length, range.head + open.length),
+  };
+}
+
+export const toggleInlineCode = command(codeRange);
 
 /** Cycle the current line's heading level: none -> H1 -> H2 -> H3 -> none. */
 export const cycleHeading: Command = (view) => {
