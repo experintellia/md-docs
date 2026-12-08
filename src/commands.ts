@@ -79,6 +79,7 @@ const BREAK = 2; // a styled run cannot cross it
 const OLD = 4; // a marker of the toggled style that is being replaced
 const ATOM = 8; // inside code, math, a URL: not markdown
 const SUB = 16; // the `~` of `~subscript~`, which nothing here draws as one
+const HIDDEN = 32; // a link's URL, title or label: not text a style applies to
 const PUNCT = /[\p{P}\p{S}]/u;
 
 /**
@@ -165,8 +166,15 @@ function styleRange(state: EditorState, range: SelectionRange, marker: string): 
   // Everything below works on [lo, hi): the lines of the selection and those
   // nodes, as one string with a flag byte and a styled-or-not byte per character.
   // Whole lines, so that what is next to a run can be looked at as well.
-  const lo = state.doc.lineAt(Math.min(from, ...old.map((s) => s.from))).from;
-  const hi = state.doc.lineAt(Math.max(to, ...old.map((s) => s.to))).to;
+  // (A loop, not Math.min(...old): a spread of every marker could overflow.)
+  let first = from;
+  let last = to;
+  for (const o of old) {
+    first = Math.min(first, o.from);
+    last = Math.max(last, o.to);
+  }
+  const lo = state.doc.lineAt(first).from;
+  const hi = state.doc.lineAt(last).to;
   const text = state.sliceDoc(lo, hi);
   const flags = new Uint8Array(text.length);
   const on = new Uint8Array(text.length);
@@ -191,6 +199,9 @@ function styleRange(state: EditorState, range: SelectionRange, marker: string): 
         return false;
       }
       if (ATOMS.has(n.name)) flag(n, ATOM);
+      if ((n.name === 'URL' || n.name === 'LinkTitle' || n.name === 'LinkLabel') && n.node.parent?.name === 'Link') {
+        flag(n, HIDDEN);
+      }
       if (n.name.endsWith('Mark')) flag(n, n.name === 'SubscriptMark' ? MARK | SUB : MARK);
       if (STYLE_NODES.has(n.name) && n.name !== type) {
         const open = n.node.firstChild;
@@ -215,7 +226,7 @@ function styleRange(state: EditorState, range: SelectionRange, marker: string): 
   let anyWord = false;
   let allWords = true;
   for (let i = from - lo; i < to - lo; i++) {
-    if (!/\S/.test(text[i]) || flags[i] & (MARK | BREAK)) continue;
+    if (!/\S/.test(text[i]) || flags[i] & (MARK | BREAK | HIDDEN)) continue;
     const word = !PUNCT.test(text[i]);
     if (i >= picked.from - lo && i < picked.to - lo) any = true;
     anyWord ||= word;
@@ -328,7 +339,25 @@ function styleRange(state: EditorState, range: SelectionRange, marker: string): 
     }
     let have = 0;
     while (have < marker.length && literal(pos - lo + (step < 0 ? -1 - have : have))) have++;
-    if (have < marker.length) changes.push({ from: pos, insert: marker.slice(have) });
+    // Unless another literal marker character further along the line could be
+    // its partner (`«a»**,b**`): then it belongs to the user's text, and
+    // taking it into our marker would lose it when the style is removed.
+    let partner = false;
+    for (let i = pos - lo + (step < 0 ? -1 - have : have); have && i >= 0 && i < text.length && text[i] !== '\n'; i += step) {
+      if (literal(i)) partner = true;
+    }
+    if (!partner) {
+      if (have < marker.length) changes.push({ from: pos, insert: marker.slice(have) });
+      return;
+    }
+    // A `*` run splits as markdown needs (`**a****,b**`). A `~~` or `==` run
+    // must match its partner's length, so there the literal run is escaped.
+    const escape = marker[0] !== '*';
+    if (step > 0) changes.push({ from: pos, insert: marker });
+    for (let i = pos - lo + (step < 0 ? -1 : 0); escape && literal(i); i += step) {
+      changes.push({ from: i + lo, to: i + lo + 1, insert: '\\' + text[i] });
+    }
+    if (step < 0) changes.push({ from: pos, insert: marker });
   };
   for (const s of styled) {
     // A colored highlight cut in two keeps its color on the far side too.
@@ -341,7 +370,9 @@ function styleRange(state: EditorState, range: SelectionRange, marker: string): 
       const lone = marker === '==' && text[i - 1] !== '=' && text[i + 1] !== '='
         && i !== s.from - lo && i !== s.to - lo - 1;
       if (text[i] === marker[0] && !(flags[i] & (MARK | ATOM)) && !lone) {
-        changes.push({ from: i + lo, insert: '\\' });
+        // As a replacement, not an insert: an insert at the selection's start
+        // would land before the opening marker when the selection is mapped.
+        changes.push({ from: i + lo, to: i + lo + 1, insert: '\\' + text[i] });
       }
     }
     place(s.to, startsAt.get(s.to), 1);

@@ -341,6 +341,26 @@ test('code, math and link targets are never split by a marker', () => {
   assert.equal(bold('```\n«code»\n```'), '```\n«code»\n```');
 });
 
+// Toggling the same style twice must give back the document it started from.
+const twice = (cmd: Command, spec: string): string => run(cmd, show(run(cmd, spec))).doc;
+
+test('toggling twice undoes the first toggle', () => {
+  // The URL of a link that spans lines is not text to style.
+  assert.equal(twice(toggleBold, '[b«\nc](u) d»'), '[b\nc](u) d');
+  assert.equal(twice(toggleBold, '[«b\nc](u) d»'), '[b\nc](u) d');
+  // A literal marker next to the selection was the user's, not ours to remove.
+  assert.equal(twice(toggleBold, '«a»**,b**'), 'a**,b**');
+  assert.equal(twice(toggleItalic, '«a»*,b*'), 'a*,b*');
+  // A `~~` run must match its partner, so the literal one is escaped instead.
+  assert.equal(strike('«a»~~,b~~'), '~~«a»~~\\~\\~,b~~');
+  assert.equal(twice(toggleStrikethrough, '«a»~~,b~~'), 'a\\~\\~,b~~');
+});
+
+test('escapes added inside a selection stay inside it', () => {
+  assert.equal(bold('«**»'), '**«\\*\\*»**');
+  assert.equal(italic('x «*a» y'), 'x *«\\*a»* y');
+});
+
 // Enter as the keymap runs it: ours first, then defaultKeymap's plain newline
 // if ours declines. Cursors are `|`; several may be given.
 function enter(spec: string): string {
