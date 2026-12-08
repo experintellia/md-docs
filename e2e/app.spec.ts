@@ -459,7 +459,8 @@ test('a footnote reads as a superscript number, and its definition as a note', a
   const ref = page.locator('.md-footnote-ref');
   await expect(ref).toHaveText('1');
   await expect(ref).toHaveCSS('vertical-align', 'super');
-  await expect(page.locator('.cm-line', { hasText: 'a note' })).toHaveText('a note1 here');
+  // As read: hidden markup is still text in the DOM, kept out of innerText.
+  await expect(page.locator('.cm-line', { hasText: 'a note' })).toHaveText('a note1 here', { useInnerText: true });
   // The definition keeps its `[^1]:`: that is how a reader knows which note it is.
   await expect(page.locator('.cm-line.md-footnote-def')).toHaveText('[^1]: the text');
 });
@@ -516,7 +517,7 @@ test('after an opening ==, a menu picks the highlight color', async ({ page, isM
   // A closing `==` opens no menu.
   await expect(menu).toHaveCount(0);
   await page.keyboard.insertText('\n\nnext');
-  await expect(page.locator('.md-highlight-purple')).toHaveText('idea');
+  await expect(page.locator('.md-highlight-purple')).toHaveText('idea', { useInnerText: true });
 });
 
 test('the arrow keys pick a highlight color from the menu', async ({ page }) => {
@@ -543,7 +544,7 @@ test('the arrow keys pick a highlight color from the menu', async ({ page }) => 
   // On Android CodeMirror runs Enter a moment later, so wait for its new line.
   await expect(page.locator('.cm-line')).toHaveCount(2);
   await page.keyboard.insertText('next');
-  await expect(page.locator('.md-highlight-purple')).toHaveText('idea');
+  await expect(page.locator('.md-highlight-purple')).toHaveText('idea', { useInnerText: true });
 });
 
 test('the color menu leaves Enter and the arrows alone until ArrowDown, and Escape closes it', async ({ page }) => {
@@ -681,6 +682,124 @@ for (const [kind, source, rendered] of [
     await expect(block).toHaveCount(0);
   });
 }
+
+test('ArrowUp and ArrowDown visit every line, whatever markup it hides', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'no hardware keyboard');
+  // Each kind of line starts or ends with markup hidden off the caret's line.
+  const lines = [
+    'abc def ghi', '**bold** start here', 'ends in **bold**', '[link](http://x) start',
+    'ends in [link](http://x)', '- [ ] task item', '## Heading two', '> > nested quote',
+    'ends in ==mark==', 'abc def ghi',
+  ];
+  await page.keyboard.insertText(lines.join('\n'));
+  // The line the DOM caret is in, by its index.
+  const at = () => page.evaluate(() => {
+    const node = getSelection()!.focusNode!;
+    const line = (node instanceof Element ? node : node.parentElement)!.closest('.cm-line');
+    return [...document.querySelectorAll('.cm-content .cm-line')].indexOf(line!);
+  });
+  const up: number[] = [];
+  for (let i = 1; i < lines.length; i++) {
+    await page.keyboard.press('ArrowUp');
+    up.push(await at());
+  }
+  expect(up).toEqual([8, 7, 6, 5, 4, 3, 2, 1, 0]);
+  const down: number[] = [];
+  for (let i = 1; i < lines.length; i++) {
+    await page.keyboard.press('ArrowDown');
+    down.push(await at());
+  }
+  expect(down).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+});
+
+for (const [line, word, edge, typed] of [
+  ['aa **bold** cc', 'bold', 'right', 'aa **bold**Z cc'],
+  ['aa **bold** cc', 'bold', 'left', 'aa Z**bold** cc'],
+  ['aa *it* cc', 'it', 'right', 'aa *it*Z cc'],
+  ['see [link](http://e.com) now', 'link', 'right', 'see [link](http://e.com)Z now'],
+] as const) {
+  test(`a tap just ${edge} of a formatted word puts the caret outside its markup: ${line}`, async ({ page, isMobile }) => {
+    // A phone takes the browser's own caret, which beside hidden text always
+    // lands on the hidden markup's left: typing after a bold word stayed bold.
+    test.skip(!isMobile, 'touch');
+    await page.keyboard.insertText(`top\n${line}\nend`);
+    const box = await page.evaluate(([word, edge]) => {
+      const line = document.querySelectorAll('.cm-content > .cm-line')[1]!;
+      const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+      for (let node = walk.nextNode() as Text | null; node; node = walk.nextNode() as Text | null) {
+        const i = node.data.indexOf(word);
+        if (i < 0 || node.parentElement!.closest('.md-hidden')) continue;
+        const range = document.createRange();
+        range.setStart(node, i);
+        range.setEnd(node, i + word.length);
+        const r = range.getBoundingClientRect();
+        return { x: edge === 'right' ? r.right + 1 : r.left - 1, y: (r.top + r.bottom) / 2 };
+      }
+      return null;
+    }, [word, edge] as const);
+    await page.touchscreen.tap(box!.x, box!.y);
+    await page.waitForTimeout(400);
+    await page.keyboard.insertText('Z');
+    await expect(page.locator('.cm-line').nth(1)).toHaveText(typed);
+  });
+}
+
+test('in read mode a selection that ends at a formatted word is drawn where it is', async ({ page, isMobile }) => {
+  // Read mode keeps the markup hidden under the selection, and CodeMirror has
+  // no coordinates beside hidden text to draw a selection's ends from.
+  test.skip(isMobile, 'a mouse drag');
+  await page.keyboard.insertText('first line\naa **bold** cc [link](http://e.com) dd\nthird ==hl== line\nend');
+  await page.getByRole('button', { name: 'Toggle read / edit mode' }).click();
+  const edge = (word: string, side: 'left' | 'right') => page.evaluate(([word, side]) => {
+    const walk = document.createTreeWalker(document.querySelector('.cm-content')!, NodeFilter.SHOW_TEXT);
+    for (let node = walk.nextNode() as Text | null; node; node = walk.nextNode() as Text | null) {
+      const i = node.data.indexOf(word);
+      if (i < 0 || node.parentElement!.closest('.md-hidden')) continue;
+      const range = document.createRange();
+      range.setStart(node, i);
+      range.setEnd(node, i + word.length);
+      const r = range.getBoundingClientRect();
+      return { x: side === 'right' ? r.right + 1 : r.left - 1, y: (r.top + r.bottom) / 2 };
+    }
+    throw new Error(word);
+  }, [word, side] as const);
+  for (const [from, to] of [
+    [['aa', 'left'], ['bold', 'right']],
+    [['bold', 'left'], ['dd', 'right']],
+    [['first', 'left'], ['hl', 'right']],
+  ] as const) {
+    const a = await edge(from[0], from[1]);
+    const b = await edge(to[0], to[1]);
+    await page.mouse.move(a.x, a.y);
+    await page.mouse.down();
+    await page.mouse.move(b.x, b.y, { steps: 5 });
+    await page.mouse.up();
+    const rects = await page.locator('.cm-selectionBackground').evaluateAll((els) => els.map((el) => {
+      const r = el.getBoundingClientRect();
+      return { top: r.top, height: r.height };
+    }));
+    expect(rects.length, `${from[0]} to ${to[0]}`).toBeGreaterThan(0);
+    for (const r of rects) expect(r.height, `${from[0]} to ${to[0]}`).toBeLessThan(100);
+  }
+});
+
+test('a tap in the blank end of a wrapped row stays out of the formatted word below it', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'touch');
+  await page.keyboard.insertText(`top\na a a **${'boldword'.repeat(8)}** tail\nend`);
+  const at = await page.evaluate(() => {
+    const line = document.querySelectorAll('.cm-content > .cm-line')[1]!;
+    const first = line.firstChild!;
+    const range = document.createRange();
+    range.setStart(first, 0);
+    range.setEnd(first, 1);
+    const row = range.getBoundingClientRect();
+    return { x: line.getBoundingClientRect().right - 8, y: (row.top + row.bottom) / 2 };
+  });
+  await page.touchscreen.tap(at.x, at.y);
+  await page.waitForTimeout(400);
+  await page.keyboard.insertText('Z');
+  await expect(page.locator('.cm-line').nth(1)).toContainText('a a a Z**');
+});
 
 test('ArrowDown through a $$ block keeps the column it came from', async ({ page, isMobile }) => {
   test.skip(isMobile, 'no hardware keyboard');
