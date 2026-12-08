@@ -3,7 +3,9 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator';
 import { strict as assert } from 'node:assert';
 GlobalRegistrator.register(); // the SVG sanitizer parses with DOMParser
 after(() => GlobalRegistrator.unregister());
-import { ChangeSet, Compartment, EditorSelection, EditorState, type Extension, type StateField } from '@codemirror/state';
+import {
+  ChangeSet, Compartment, EditorSelection, EditorState, type Extension, type StateField, type TransactionSpec,
+} from '@codemirror/state';
 import type { DecorationSet } from '@codemirror/view';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
@@ -223,7 +225,7 @@ test('a keystroke or caret move builds only the blocks it touched', () => {
   // built that nothing touched.
   const doc = Array.from({ length: 1000 }, (_, i) => (i % 50 === 25 ? '| a |\n|---|\n| $b$ |' : `Paragraph ${i}.`)).join('\n\n');
   let state = create(doc);
-  const builds = (spec: Parameters<EditorState['update']>[0]): number => {
+  const builds = (spec: TransactionSpec): number => {
     blockFieldProbe.builds = 0;
     state = state.update(spec).state;
     return blockFieldProbe.builds;

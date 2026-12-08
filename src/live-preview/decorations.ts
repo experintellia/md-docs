@@ -899,23 +899,46 @@ function tableWidgets(state: EditorState, prev?: Prev): BlockWidgets {
   }));
 }
 
-// What a block field built for one top-level block, positions relative to it.
-interface KeptBlock {
-  from: number;
-  to: number;
-  name: string;
-  made: Array<[number, number, Decoration]>;
+// The widgets a field made of one top-level block, positions relative to it.
+type Made = ReadonlyArray<readonly [number, number, Decoration]>;
+const NONE: Made = [];
+
+// A tree's top-level blocks, read once for all four fields and every caret
+// move that leaves the tree as it is.
+interface Blocks {
+  name: string[];
+  from: number[];
+  to: number[];
+}
+const blocksOf = new WeakMap<ReturnType<typeof syntaxTree>, Blocks>();
+
+function topBlocks(tree: ReturnType<typeof syntaxTree>): Blocks {
+  let blocks = blocksOf.get(tree);
+  if (!blocks) {
+    blocks = { name: [], from: [], to: [] };
+    const cursor = tree.cursor();
+    for (let more = cursor.firstChild(); more; more = cursor.nextSibling()) {
+      blocks.name.push(cursor.name);
+      blocks.from.push(cursor.from);
+      blocks.to.push(cursor.to);
+    }
+    blocksOf.set(tree, blocks);
+  }
+  return blocks;
 }
 
-/** A block field's widgets, and what it built per block, to reuse next time. */
+/** A block field's widgets, and what it made of each block, to reuse next time. */
 export interface BlockWidgets {
   deco: DecorationSet;
-  kept: KeptBlock[];
+  // `made[i]` is what the field made of `blocks`' i-th block, if it may be
+  // reused: not for a block it skips, one the selection touches, or in read mode.
+  blocks: Blocks;
+  made: Array<Made | undefined>;
 }
 
 // The last build, and the changes made to the document since.
 interface Prev {
-  kept: KeptBlock[];
+  kept: BlockWidgets;
   changes: ChangeDesc;
 }
 
@@ -940,6 +963,9 @@ export const blockFieldProbe = { builds: 0, everyBlock: false };
  * not built again: its widgets are moved to where it is now. Everything else
  * is built: the blocks being edited, and every block in read mode, where a
  * table's footnote numbers depend on the rest of the document.
+ *
+ * A block the parser has not finished is reused safely too: once the parser
+ * goes on, the lines it takes in move its end, so it is built again.
  */
 function eachBlock(
   state: EditorState,
@@ -948,45 +974,60 @@ function eachBlock(
   build: (block: SyntaxNodeLike, ranges: Range<Decoration>[]) => void,
 ): BlockWidgets {
   const tree = syntaxTree(state);
-  const doc = state.doc;
+  const blocks = topBlocks(tree);
   const ranges: Range<Decoration>[] = [];
-  const kept: KeptBlock[] = [];
-  const reuse = !state.readOnly && prev;
-  // Last build's blocks that no change touched, by where they start now.
-  const before = new Map<number, KeptBlock>();
-  if (reuse) {
-    for (const block of prev.kept) {
-      // From up to three characters before it, as for the selection below: an
-      // indented SVG's image starts at the line, and an edit in the indent
-      // moves the block without touching it.
-      if (prev.changes.touchesRange(Math.max(0, block.from - 3), block.to)) continue;
-      const from = prev.changes.mapPos(block.from);
-      before.set(from, { ...block, from, to: prev.changes.mapPos(block.to) });
-    }
-  }
-  const cursor = tree.topNode.cursor();
-  for (let more = cursor.firstChild(); more; more = cursor.nextSibling()) {
-    const { name, from, to } = cursor;
-    if (!blockFieldProbe.everyBlock && skip.test(name)) continue;
+  const made: Array<Made | undefined> = new Array(blocks.name.length);
+  const reuse = !state.readOnly && prev !== undefined;
+  const old = prev?.kept;
+  // The changed ranges, to walk alongside the old blocks: [fromA, toA, toB].
+  const changed: number[] = [];
+  prev?.changes.iterChangedRanges((fromA, toA, _fromB, toB) => { changed.push(fromA, toA, toB); });
+  let j = 0; // the next old block
+  let c = 0; // the next changed range
+  let shift = 0; // how far the changes before old block j moved it
+  const skipped = new Map<string, boolean>();
+  for (let i = 0; i < blocks.name.length; i++) {
+    const name = blocks.name[i];
+    let skips = skipped.get(name);
+    if (skips === undefined) skipped.set(name, skips = !blockFieldProbe.everyBlock && skip.test(name));
+    if (skips) continue;
+    const from = blocks.from[i];
+    const to = blocks.to[i];
     // Up to three spaces of indent come before an indented block, and the SVG
     // reveal reaches back over them.
     const edited = rangeHasSelection(state, Math.max(0, from - 3), to);
-    // The block the parser stopped in may not be finished yet.
-    const partial = tree.length < doc.length && to >= tree.length;
-    const old = reuse && !edited ? before.get(from) : undefined;
-    let made: KeptBlock['made'];
-    if (old && old.to === to && old.name === name) {
-      made = old.made;
-    } else {
-      const out: Range<Decoration>[] = [];
-      blockFieldProbe.builds++;
-      build(cursor.node, out);
-      made = out.map((r) => [r.from - from, r.to - from, r.value]);
+    let mine: Made | undefined;
+    if (reuse && !edited && old) {
+      // The old blocks in order, until one that now starts at or past `from`.
+      for (; j < old.blocks.name.length; j++) {
+        const oldFrom = old.blocks.from[j];
+        const oldTo = old.blocks.to[j];
+        // From up to three characters before it, as for the selection: an
+        // indented SVG's image starts at the line, and an edit in the indent
+        // moves the block without touching it.
+        while (c < changed.length && changed[c + 1] < oldFrom - 3) {
+          shift = changed[c + 2] - changed[c + 1];
+          c += 3;
+        }
+        const touched = c < changed.length && changed[c] <= oldTo;
+        if (touched || old.made[j] === undefined) continue;
+        const at = oldFrom + shift;
+        if (at < from) continue;
+        if (at === from && oldTo + shift === to && old.blocks.name[j] === name) mine = old.made[j];
+        break;
+      }
     }
-    if (!state.readOnly && !edited && !partial) kept.push({ from, to, name, made });
-    for (const [a, b, deco] of made) ranges.push(deco.range(from + a, from + b));
+    if (!mine) {
+      blockFieldProbe.builds++;
+      const out: Range<Decoration>[] = [];
+      const node = tree.topNode.childAfter(from);
+      if (node) build(node, out);
+      mine = out.length ? out.map((r) => [r.from - from, r.to - from, r.value] as const) : NONE;
+    }
+    if (!state.readOnly && !edited) made[i] = mine;
+    for (const [a, b, deco] of mine) ranges.push(deco.range(from + a, from + b));
   }
-  return { deco: Decoration.set(ranges, true), kept };
+  return { deco: Decoration.set(ranges, true), blocks, made };
 }
 
 // Visit `top` and the nodes under it, in document order. `enter` returning
@@ -1030,7 +1071,7 @@ function blockField(build: (state: EditorState, prev?: Prev) => BlockWidgets): S
       tr.docChanged || tr.selection || treeOrModeChanged(tr.startState, tr.state)
         // A new configuration can parse a block differently without moving it:
         // keep nothing across one.
-        ? build(tr.state, tr.reconfigured ? undefined : { kept: value.kept, changes: tr.changes })
+        ? build(tr.state, tr.reconfigured ? undefined : { kept: value, changes: tr.changes })
         : value
     ),
     provide: (field) => EditorView.decorations.from(field, (value) => value.deco),
