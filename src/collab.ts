@@ -25,7 +25,7 @@ function clientsAhead(update: Uint8Array, doc: Y.Doc): number[] {
 /**
  * The shared collaboration state: a Yjs document synced to chat peers via the
  * webxdc persistent channel, plus the pieces `yCollab` needs (text, awareness,
- * undo manager). See PLAN.md Phase 2.
+ * undo manager).
  *
  * Durable document sync rides this persistent channel; live typing and remote
  * cursors ride the faster ephemeral realtime channel (see realtime.ts). Both
