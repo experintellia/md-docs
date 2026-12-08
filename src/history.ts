@@ -231,6 +231,10 @@ export function setupHistory(real: typeof window.webxdc): History {
   Object.defineProperty(webxdc, 'setUpdateListener', {
     configurable: true,
     value: (cb: (u: { payload: HistPayload }) => void, serial?: number) => {
+      // Each batch is applied as its own Yjs transaction. Applying the startup
+      // backlog in one, and skipping the guard note for batches that decoded
+      // safely before, were measured and parked: see issue #86 (and #85 for
+      // starting from a snapshot instead).
       const wrapped = (u: { payload: HistPayload }): void => {
         const p = u.payload;
         const blob = typeof p?.serializedYjsUpdate === 'string' ? p.serializedYjsUpdate : null;
