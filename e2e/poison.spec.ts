@@ -5,7 +5,8 @@ import { errors, type BrowserType } from '@playwright/test';
 // The poison-batch guard from #18, end to end, with the real 91-byte batch from
 // #19: decoding it makes the engine run out of heap, which aborts the process
 // rather than throwing. The guard notes each batch in localStorage before
-// decoding it and quarantines whatever note survives a launch, so the question
+// decoding it and quarantines a batch whose note survives two launches in a
+// row, so the question
 // #22 asks is purely whether that note reaches disk before the process dies.
 //
 // Each "launch" is a fresh browser on a persistent profile, so storage comes
@@ -76,7 +77,7 @@ test.describe('poison batch (#19, #22)', () => {
   test.skip(({ isMobile }) => isMobile, 'engine-level, covered by the desktop projects');
   test.setTimeout(300_000);
 
-  test('one abort at most, then the batch is quarantined', async ({ playwright, browserName }, info) => {
+  test('two aborts at most, then the batch is quarantined', async ({ playwright, browserName }, info) => {
     const browserType = playwright[browserName];
     // Out-of-process renderers: Electron and multiprocess Android WebView
     // (Chromium), iOS WKWebView (WebKit's WebContent process). The browser side
@@ -94,7 +95,10 @@ test.describe('poison batch (#19, #22)', () => {
       info.annotations.push({ type: 'first launch', description: first });
       expect(first, 'the poison batch neither aborted the app nor let it open').not.toBe('hung');
       if (first === 'aborted') {
-        expect(await launch(browserType, profile, args), 'the relaunch quarantined the batch').toBe('opened');
+        // One abort could have been a swipe or an out-of-memory kill: the
+        // batch is tried once more, and quarantined only after a second.
+        expect(await launch(browserType, profile, args), 'one strike, so the batch is tried again').toBe('aborted');
+        expect(await launch(browserType, profile, args), 'the second relaunch quarantined the batch').toBe('opened');
       }
     } finally {
       stop();
