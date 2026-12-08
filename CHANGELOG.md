@@ -21,7 +21,8 @@ All notable changes to MD-Docs are documented here. This project adheres to
 - A table too wide for the screen scrolls sideways instead of being squeezed
   to fit, where its words used to break mid-word into columns a few letters
   wide. A short cell stays on one line; a long one wraps, in a column that
-  keeps a readable width.
+  keeps a readable width. The table stays where it was scrolled to while
+  someone else types in it.
 - The editor keeps a 10px gutter at the window's sides, so no box, bar or line
   touches the edge.
 - Bold, italic and strikethrough (buttons and shortcuts) follow the text that
@@ -33,6 +34,11 @@ All notable changes to MD-Docs are documented here. This project adheres to
   `* * *`) draw a rule as `---` does, the rule sits centred in its line, and
   while the cursor is on the line only the raw markers show, with no rule
   underneath.
+
+### Fixed
+- A tap on a table opens its source wherever the table has moved to. After
+  text was typed above it, the cursor went to where the table used to start
+  and the table stayed closed.
 
 ## [0.5.0] - 2026-10-31
 

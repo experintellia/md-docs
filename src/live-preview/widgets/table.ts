@@ -12,8 +12,6 @@ export interface Segment {
 }
 
 export interface TableSpec {
-  /** Where the table starts, so a tap can put the caret in its source. */
-  from: number;
   /** Header cells, then one array of cells per body row. */
   header: Segment[][];
   rows: Segment[][][];
@@ -65,7 +63,9 @@ export class TableWidget extends WidgetType {
       const scrollbar = wrap.scrollWidth > wrap.clientWidth && event.offsetY >= wrap.clientHeight;
       if (event.target === wrap && scrollbar) return;
       event.preventDefault();
-      view.dispatch({ selection: { anchor: this.spec.from } });
+      // Asked of the DOM, as math.ts does, not remembered: text typed above
+      // moves the table, and this element outlives the widget that built it.
+      view.dispatch({ selection: { anchor: view.posAtDOM(wrap) } });
     });
 
     const table = wrap.appendChild(document.createElement('table'));
@@ -79,6 +79,15 @@ export class TableWidget extends WidgetType {
     const body = table.appendChild(document.createElement('tbody'));
     for (const row of rows) body.appendChild(this.row(view, budget, row, align, 'td'));
     return wrap;
+  }
+
+  // A changed table keeps its wrapper, and with it how far a reader had
+  // scrolled it sideways when a peer typed in it.
+  override updateDOM(dom: HTMLElement, view: EditorView): boolean {
+    if (this.spec.dir) dom.setAttribute('dir', this.spec.dir);
+    else dom.removeAttribute('dir');
+    dom.replaceChildren(...this.toDOM(view).childNodes);
+    return true;
   }
 
   private row(
