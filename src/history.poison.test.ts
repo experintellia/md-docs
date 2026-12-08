@@ -175,3 +175,67 @@ test('a corrupt poison note is ignored rather than breaking startup', () => {
   assert.doesNotThrow(() => fire({ serializedYjsUpdate: blobOf('hi'), t: 1, author: 'A' }));
   assert.equal(delivered, 1);
 });
+
+// A replay of a long log wrote the note twice per batch, every launch: about a
+// fifth of opening a document of 2000 batches on a phone. A batch this device
+// already decoded cannot be what kills it, so only new ones are guarded.
+function serialWebxdc(): Harness & { fireAt: (serial: number, payload: Record<string, unknown>) => void } {
+  let listener: ((u: { serial: number; payload: Record<string, unknown> }) => void) | undefined;
+  const real = {
+    selfName: 'Alice',
+    setUpdateListener: (cb: typeof listener) => { listener = cb; return Promise.resolve(); },
+    sendUpdate: () => {},
+  } as unknown as typeof window.webxdc;
+  return {
+    real,
+    fire: () => { throw new Error('use fireAt'); },
+    fireAt: (serial, payload) => listener!({ serial, payload }),
+  };
+}
+
+// Whether a launch wrote the note: a field the guard does not know is dropped by
+// any write, so if it is still there afterwards, nothing was written.
+function wroteNote(run: () => void): boolean {
+  const note = JSON.parse(localStorage.getItem(POISON_KEY) ?? '{}');
+  localStorage.setItem(POISON_KEY, JSON.stringify({ ...note, untouched: true }));
+  run();
+  return !JSON.parse(localStorage.getItem(POISON_KEY)!).untouched;
+}
+
+test('batches decoded on an earlier launch are replayed without writing the note', () => {
+  const blobs = ['a', 'b', 'c'].map(blobOf);
+  const launch = (count: number): boolean => wroteNote(() => {
+    const { real, fireAt } = serialWebxdc();
+    setupHistory(real).webxdc.setUpdateListener(() => {});
+    blobs.slice(0, count).forEach((blob, i) => fireAt(i + 1, { serializedYjsUpdate: blob, t: i, author: 'Bob' }));
+  });
+  assert.equal(launch(2), true, 'first launch: the batches are noted');
+  assert.equal(launch(2), false, 'next launch: the same batches go through unguarded');
+  assert.equal(launch(3), true, 'a new batch is still guarded');
+  assert.equal(launch(3), false, 'and known from then on');
+});
+
+test('a new batch that kills a launch is still quarantined after known ones', () => {
+  const good = blobOf('good');
+  const bad = blobOf('dies');
+  const first = serialWebxdc();
+  setupHistory(first.real).webxdc.setUpdateListener(() => {});
+  first.fireAt(1, { serializedYjsUpdate: good, t: 1, author: 'Bob' });
+  // Second launch: the known batch, then a new one that aborts mid-decode. The
+  // store as it stands during that decode is what an abort leaves on disk.
+  const second = serialWebxdc();
+  let onDisk: string | null = null;
+  setupHistory(second.real).webxdc.setUpdateListener((u: { payload: { serializedYjsUpdate: string } }) => {
+    if (u.payload.serializedYjsUpdate === bad) onDisk = localStorage.getItem(POISON_KEY);
+  });
+  second.fireAt(1, { serializedYjsUpdate: good, t: 1, author: 'Bob' });
+  second.fireAt(2, { serializedYjsUpdate: bad, t: 2, author: 'Bob' });
+  assert.ok(onDisk && JSON.parse(onDisk).pending, 'the new batch was noted before decoding');
+  localStorage.setItem(POISON_KEY, onDisk);
+  const third = serialWebxdc();
+  let decoded = 0;
+  setupHistory(third.real).webxdc.setUpdateListener(() => { decoded++; });
+  third.fireAt(1, { serializedYjsUpdate: good, t: 1, author: 'Bob' });
+  third.fireAt(2, { serializedYjsUpdate: bad, t: 2, author: 'Bob' });
+  assert.equal(decoded, 1, 'the batch that died is held back, the known one goes through');
+});

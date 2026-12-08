@@ -117,10 +117,10 @@ interface HistPayload {
  * reproduces the loss with --single-process. Whether a real single-process
  * WebView aborts that soon after the note is unverified on-device (#22).
  *
- * ponytail: two synchronous localStorage writes per incoming batch, which on a
- * long startup replay is the whole cost of this guard. Cheap against an
- * unrecoverable failure. If replay latency ever shows up, arm only for batches
- * not already seen rather than dropping the guard.
+ * Two synchronous localStorage writes per batch were about a fifth of opening a
+ * document of 2000 batches on a phone, every launch. So only batches this
+ * device has not decoded before are guarded (PoisonState.safe): a replay of a
+ * known log writes nothing.
  */
 const POISON_KEY = 'md-docs-poison-batches';
 
@@ -129,6 +129,12 @@ interface PoisonState {
   pending: string | null;
   /** batches a previous run died on */
   bad: string[];
+  /**
+   * The serial of the last batch this device decoded and survived. The channel
+   * replays in serial order, so every batch up to it was decoded here before
+   * and cannot be what kills a launch: those go through without the note.
+   */
+  safe: number;
 }
 
 function readPoison(): PoisonState {
@@ -136,17 +142,19 @@ function readPoison(): PoisonState {
     const raw = JSON.parse(localStorage.getItem(POISON_KEY) ?? '{}') as {
       pending?: unknown;
       bad?: unknown;
+      safe?: unknown;
     };
     return {
       pending: typeof raw?.pending === 'string' ? raw.pending : null,
       bad: Array.isArray(raw?.bad)
         ? raw.bad.filter((x: unknown): x is string => typeof x === 'string')
         : [],
+      safe: typeof raw?.safe === 'number' ? raw.safe : 0,
     };
   } catch {
     // No storage (webview private mode), or a corrupt note: the guard degrades
     // to off rather than taking startup down with it.
-    return { pending: null, bad: [] };
+    return { pending: null, bad: [], safe: 0 };
   }
 }
 
@@ -230,18 +238,23 @@ export function setupHistory(real: typeof window.webxdc): History {
   });
   Object.defineProperty(webxdc, 'setUpdateListener', {
     configurable: true,
-    value: (cb: (u: { payload: HistPayload }) => void, serial?: number) => {
-      const wrapped = (u: { payload: HistPayload }): void => {
+    value: (cb: (u: { payload: HistPayload; serial?: number }) => void, serial?: number) => {
+      const wrapped = (u: { payload: HistPayload; serial?: number }): void => {
         const p = u.payload;
         const blob = typeof p?.serializedYjsUpdate === 'string' ? p.serializedYjsUpdate : null;
+        // Decoded here on an earlier launch (see PoisonState.safe): no note.
+        // Without a serial, every batch is new.
+        const known = typeof u.serial === 'number' && u.serial <= poison.safe;
         let id: string | null = null;
         if (blob !== null) {
           id = fingerprint(blob);
           // Known to have killed a previous run: it never reaches a decoder
           // again, ours or the provider's.
           if (poison.bad.includes(id)) return;
-          poison.pending = id;
-          writePoison(poison);
+          if (!known) {
+            poison.pending = id;
+            writePoison(poison);
+          }
         }
         // The provider first: history is bookkeeping, and a throw from one of
         // our onChange listeners must not stop the document itself from syncing.
@@ -261,8 +274,11 @@ export function setupHistory(real: typeof window.webxdc): History {
         if (blob !== null) {
           // Cleared on both paths: only an abort, which never unwinds, can
           // leave the note behind.
-          poison.pending = null;
-          writePoison(poison);
+          if (!known) {
+            poison.pending = null;
+            if (typeof u.serial === 'number') poison.safe = Math.max(poison.safe, u.serial);
+            writePoison(poison);
+          }
           records.push({
             t: typeof p.t === 'number' ? p.t : Date.now(),
             author: typeof p.author === 'string' ? p.author : 'unknown',
