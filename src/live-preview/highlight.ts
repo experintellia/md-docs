@@ -33,9 +33,14 @@ export const highlight: MarkdownConfig = {
   parseInline: [{
     name: 'Highlight',
     parse(cx, next, pos) {
-      // Not a `===` run, nor the middle of one: `a===b===c` is text.
-      if (next != 61 /* '=' */ || cx.char(pos + 1) != 61 || cx.char(pos + 2) == 61 || cx.char(pos - 1) == 61)
-        return -1;
+      // Not a `===` run, nor the middle of one: `a===b===c` is text. An
+      // escaped `=` before it is text, not part of a run: `==a\===`.
+      if (next != 61 /* '=' */ || cx.char(pos + 1) != 61 || cx.char(pos + 2) == 61) return -1;
+      if (cx.char(pos - 1) == 61) {
+        let slashes = 0;
+        while (cx.char(pos - 2 - slashes) == 92) slashes++;
+        if (slashes % 2 == 0) return -1;
+      }
       const before = cx.slice(pos - 1, pos), after = cx.slice(pos + 2, pos + 3);
       const sBefore = /\s|^$/.test(before), sAfter = /\s|^$/.test(after);
       const pBefore = Punctuation.test(before), pAfter = Punctuation.test(after);

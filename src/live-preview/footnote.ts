@@ -92,7 +92,9 @@ export const footnote: MarkdownConfig = {
   }, {
     name: 'InlineFootnote',
     // `^[note]`. Brackets inside the note balance, and a backslash escapes the
-    // character after it. An empty note is no footnote, as `[^]` is none.
+    // character after it. An empty note is no footnote, as `[^]` is none, and
+    // neither is one over a line break: read mode draws the note as one
+    // widget, which can't replace a line break.
     before: 'Link',
     parse(cx, next, pos) {
       if (next !== 94 || cx.char(pos + 1) !== 91) return -1;
@@ -100,6 +102,7 @@ export const footnote: MarkdownConfig = {
       let close = pos + 2;
       while (close < cx.end) {
         const c = cx.char(close);
+        if (c === 10 || (c === 92 && cx.char(close + 1) === 10)) return -1;
         if (c === 92) close++;
         else if (c === 91) depth++;
         else if (c === 93 && --depth === 0) break;

@@ -122,6 +122,9 @@ test('brackets inside an inline footnote balance, and a backslash escapes one', 
 test('an inline footnote unclosed, or empty, is no footnote', () => {
   assert.equal(count('a ^[x and more', 'InlineFootnote'), 0);
   assert.equal(count('a ^[] b', 'InlineFootnote'), 0);
+  // Nor one over a line break: read mode could not draw it.
+  assert.equal(count('a ^[one\ntwo] b', 'InlineFootnote'), 0);
+  assert.equal(count('a ^[one\\\ntwo] b', 'InlineFootnote'), 0);
 });
 
 test('`[^ 1]` and `[^]` are not footnotes', () => {

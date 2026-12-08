@@ -48,6 +48,11 @@ test('a backslash escapes the =, and the escaped pair is not a delimiter', () =>
   assert.deepEqual(highlights(String.raw`a \== b ==c==`), ['==c==']);
 });
 
+test('an escaped = right before the closing == is text, and the highlight closes', () => {
+  assert.deepEqual(highlights(String.raw`==a\===`), [String.raw`==a\===`]);
+  assert.deepEqual(highlights(String.raw`==a\\===`), []);
+});
+
 test('a single = and a === run are not delimiters', () => {
   assert.deepEqual(highlights('a =b= c'), []);
   assert.deepEqual(highlights('===x==='), []);

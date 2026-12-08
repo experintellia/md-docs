@@ -303,7 +303,11 @@ function styleRange(state: EditorState, range: SelectionRange, marker: string): 
   const drop: Span[] = [];
   for (const c of colored) {
     styled = styled.filter((s) => !(s.from === c.from && s.to === c.from + 2));
-    if (!styled.some((s) => s.from <= c.from && c.from < s.to)) drop.push({ from: c.from, to: c.from + 2 });
+    // Adding: a run keeps the emoji only at its start; one inside a run
+    // would show as text in the joined highlight.
+    if (add ? !styled.some((s) => s.from === c.from) : !styled.some((s) => s.from <= c.from && c.from < s.to)) {
+      drop.push({ from: c.from, to: c.from + 2 });
+    }
   }
 
   // A marker that is already where one is needed stays, so an unchanged run
@@ -333,7 +337,10 @@ function styleRange(state: EditorState, range: SelectionRange, marker: string): 
     else place(s.from, endsAt.get(s.from), -1);
     // A literal `*` in newly styled text would pair up with the new markers.
     for (let i = Math.max(s.from, from) - lo; add && i < Math.min(s.to, to) - lo; i++) {
-      if (text[i] === marker[0] && !(flags[i] & (MARK | ATOM))) {
+      // A lone `=` can't be part of a `==` marker, so it needs no escape.
+      const lone = marker === '==' && text[i - 1] !== '=' && text[i + 1] !== '='
+        && i !== s.from - lo && i !== s.to - lo - 1;
+      if (text[i] === marker[0] && !(flags[i] & (MARK | ATOM)) && !lone) {
         changes.push({ from: i + lo, insert: '\\' });
       }
     }
@@ -352,7 +359,33 @@ function styleRange(state: EditorState, range: SelectionRange, marker: string): 
 export const toggleBold = command((state, range) => styleRange(state, range, '**'));
 export const toggleItalic = command((state, range) => styleRange(state, range, '*'));
 export const toggleStrikethrough = command((state, range) => styleRange(state, range, '~~'));
-export const toggleHighlight = command((state, range) => styleRange(state, range, '=='));
+/**
+ * A caret toggles a highlight only where it is empty: `==|==` (and
+ * `==🔴|==`, as the color menu leaves it) goes away, and elsewhere a new
+ * empty one opens for the color menu. Inside a highlight it does nothing:
+ * splitting it as bold is split (`**a|b**` -> `**a**|**b**`) would leave a
+ * `====`, which is never a marker.
+ */
+function highlightCaret(state: EditorState, range: SelectionRange): RangeChange {
+  const pos = range.head;
+  const emoji = state.sliceDoc(pos - 2, pos);
+  if (HIGHLIGHT_COLORS[emoji] && state.sliceDoc(pos - 4, pos - 2) === '==' && state.sliceDoc(pos, pos + 2) === '==') {
+    return { changes: { from: pos - 4, to: pos + 2 }, range: EditorSelection.cursor(pos - 4) };
+  }
+  const tree = syntaxTree(state);
+  for (const side of [-1, 1] as const) {
+    for (let n: SyntaxNode | null = tree.resolveInner(pos, side); n; n = n.parent) {
+      if (n.name !== 'Highlight') continue;
+      const open = n.firstChild;
+      const close = n.lastChild;
+      if (open && close && open.to <= pos && pos <= close.from) return { changes: [], range };
+    }
+  }
+  return wrapRange(state, range, '==');
+}
+
+export const toggleHighlight = command((state, range) =>
+  range.empty ? highlightCaret(state, range) : styleRange(state, range, '=='));
 export const toggleInlineCode = command((state, range) => wrapRange(state, range, '`'));
 
 /** Cycle the current line's heading level: none -> H1 -> H2 -> H3 -> none. */

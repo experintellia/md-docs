@@ -251,6 +251,19 @@ test('highlight follows the highlighted text as the other styles do', () => {
   assert.equal(mark('«==🔴ab==»'), '«ab»');
   assert.equal(mark('==🔴«ab»=='), '«ab»');
   assert.equal(mark('==🔴«ein» langer=='), '«ein» ==🔴langer==');
+  // A caret inside a highlight leaves it alone: `====` is no marker.
+  assert.equal(mark('==te|xt=='), '==te|xt==');
+  assert.equal(mark('==text|=='), '==text|==');
+  // An empty one goes away, its color too.
+  assert.equal(mark('==|=='), '|');
+  assert.equal(mark('==🔴|=='), '|');
+  // Joined into a bigger highlight, an emoji not at its start goes.
+  assert.equal(mark('«zero ==🔴one==»'), '==«zero one==»');
+  assert.equal(mark('==🔴one== «two» ==🔵three=='), '==🔴one «two» three==');
+  assert.equal(mark('«==🔴one== two»'), '«==🔴one two»==');
+  // A lone `=` needs no escape; one next to a marker does.
+  assert.equal(mark('«x = 1»'), '==«x = 1»==');
+  assert.equal(mark('«a=»'), String.raw`==«a\=»==`);
 });
 
 test('bold and italic nest without disturbing each other', () => {
