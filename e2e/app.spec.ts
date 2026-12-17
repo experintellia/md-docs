@@ -31,6 +31,49 @@ test('==🟢done== is a green highlight, its == and emoji hidden off the line', 
   await expect(page.locator('.md-highlight-green')).toHaveText('done');
 });
 
+test('#editor scrolls the document, not a scroller inside CodeMirror', async ({ page }) => {
+  // On iPhone a double tap inside CodeMirror's own scroller selected from the
+  // top of the document to the tap; a bare contenteditable scrolled by
+  // #editor selected the word. iOS can't be driven here, so hold the layout.
+  await page.keyboard.insertText(Array.from({ length: 300 }, (_, i) => `line ${i + 1}`).join('\n'));
+  await page.keyboard.press('ControlOrMeta+Home');
+  const scroller = await page.locator('.cm-scroller').evaluate((el) => ({
+    overflow: getComputedStyle(el).overflowY,
+    fits: el.scrollHeight <= el.clientHeight,
+  }));
+  expect(scroller).toEqual({ overflow: 'visible', fits: true });
+  await page.locator('#editor').evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  // CodeMirror draws the lines that scroll into view of an outer scroller too.
+  await expect(page.locator('.cm-line', { hasText: /^line 300$/ })).toBeInViewport();
+});
+
+test('PageDown and PageUp page by the editor area and keep the caret where it was on screen', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'no hardware keyboard');
+  // With #editor doing the scrolling, CodeMirror's own page commands fell back
+  // to the window's height: the caret jumped to the bottom edge and the view
+  // moved by a few lines only.
+  await page.keyboard.insertText(Array.from({ length: 300 }, (_, i) => `line ${i + 1}`).join('\n'));
+  await page.keyboard.press('ControlOrMeta+Home');
+  const editor = page.locator('#editor');
+  await page.locator('.cm-line', { hasText: /^line 3$/ }).click();
+  const caretY = () => page.evaluate(() => getSelection()!.getRangeAt(0).getBoundingClientRect().top);
+  const before = await caretY();
+  const height = await editor.evaluate((el) => el.clientHeight);
+  await page.keyboard.press('PageDown');
+  await expect.poll(() => editor.evaluate((el) => el.scrollTop)).toBeGreaterThan(height * 0.8);
+  expect(Math.abs((await caretY()) - before)).toBeLessThan(30);
+  await page.keyboard.press('PageUp');
+  await expect.poll(() => editor.evaluate((el) => el.scrollTop)).toBeLessThan(30);
+  expect(Math.abs((await caretY()) - before)).toBeLessThan(30);
+});
+
+test('typing at the end of a long note keeps the caret in view', async ({ page }) => {
+  // CodeMirror scrolls through the first ancestor that overflows: with
+  // #editor doing the scrolling, that must not be a .cm-editor that can't.
+  await page.keyboard.insertText(Array.from({ length: 300 }, (_, i) => `line ${i + 1}`).join('\n'));
+  await expect(page.locator('.cm-line', { hasText: /^line 300$/ })).toBeInViewport();
+});
+
 test('toolbar formats the selection and keeps the editor focused', async ({ page, isMobile }) => {
   await page.keyboard.insertText('word');
   await page.keyboard.press('ControlOrMeta+a');
@@ -877,7 +920,7 @@ test('a click in the space below the text puts the cursor at the end', async ({ 
   await page.keyboard.insertText('line\n'.repeat(60) + 'last');
   await page.keyboard.press('ControlOrMeta+Home');
   const editor = page.locator('#editor');
-  await page.locator('.cm-scroller').evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await page.locator('#editor').evaluate((el) => { el.scrollTop = el.scrollHeight; });
   const box = (await editor.boundingBox())!;
   const point = { x: box.x + box.width / 2, y: box.y + box.height - 20 };
   if (isMobile) await page.touchscreen.tap(point.x, point.y);
@@ -889,7 +932,7 @@ test('a click in the space below the text puts the cursor at the end', async ({ 
 test('a drag from the text into the space below keeps its selection', async ({ page, isMobile }) => {
   test.skip(isMobile, 'a touch drag scrolls instead of selecting');
   await page.keyboard.insertText('line\n'.repeat(60) + 'last');
-  await page.locator('.cm-scroller').evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await page.locator('#editor').evaluate((el) => { el.scrollTop = el.scrollHeight; });
   const from = (await page.locator('.cm-line', { hasText: 'last' }).boundingBox())!;
   const box = (await page.locator('#editor').boundingBox())!;
   await page.mouse.move(from.x + 2, from.y + from.height / 2);

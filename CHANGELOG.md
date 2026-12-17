@@ -90,6 +90,10 @@ All notable changes to MD-Docs are documented here. This project adheres to
   progress bar shows; after 10 seconds the document appears regardless.
 
 ### Fixed
+- On iPhone a double tap on a word selects that word again, instead of
+  everything from the top of the document to it. iOS got this wrong in
+  CodeMirror's own scrolling box; the editor area around it now does the
+  scrolling.
 - Bold, italic or strikethrough on a select-all of a long document no longer
   takes seconds: 20,000 lines went from 4.6 s to 0.3 s.
 - Typing and moving the caret in a long document is quicker. Every keystroke
