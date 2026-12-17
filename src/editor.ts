@@ -1,4 +1,4 @@
-import { Compartment, EditorState, Prec, type Extension } from '@codemirror/state';
+import { Compartment, EditorSelection, EditorState, Prec, type Extension } from '@codemirror/state';
 import {
   EditorView,
   keymap,
@@ -36,6 +36,48 @@ function editing(bindings: readonly KeyBinding[]): KeyBinding[] {
     run && ((view) => !view.state.readOnly && run(view));
   return bindings.map((b) => ({ ...b, run: guard(b.run), shift: guard(b.shift) }));
 }
+
+// The page commands for an editor scrolled by an element around it (#editor,
+// the history viewer), since .cm-scroller doesn't scroll (see css/main.css).
+// CodeMirror's own fall back to the window's height then and drop the caret's
+// place on screen. A page is the scrolling element's height, and the caret
+// keeps its distance from the top, as CodeMirror's do in its own scroller.
+function scrollParent(view: EditorView): HTMLElement | null {
+  for (let el = view.scrollDOM.parentElement; el; el = el.parentElement) {
+    if (el.scrollHeight > el.clientHeight && /^(auto|scroll)$/.test(getComputedStyle(el).overflowY)) return el;
+  }
+  return null;
+}
+
+function byPage(forward: boolean, extend: boolean): Command {
+  return (view) => {
+    const scroller = scrollParent(view);
+    if (!scroller) return false;
+    const height = Math.max(view.defaultLineHeight, scroller.clientHeight - 5);
+    const { state } = view;
+    const selection = EditorSelection.create(state.selection.ranges.map((range) => {
+      if (!extend && !range.empty) return EditorSelection.cursor(forward ? range.to : range.from);
+      const moved = view.moveVertically(range, forward, height);
+      return extend ? EditorSelection.range(range.anchor, moved.head, moved.goalColumn) : moved;
+    }), state.selection.mainIndex);
+    if (selection.eq(state.selection)) return false;
+    const top = scroller.getBoundingClientRect().top;
+    const start = view.coordsAtPos(state.selection.main.head);
+    const inView = start && start.top > top && start.bottom < top + scroller.clientHeight;
+    view.dispatch({
+      selection,
+      effects: inView ? EditorView.scrollIntoView(selection.main.head, { y: 'start', yMargin: start.top - top }) : [],
+      scrollIntoView: !inView,
+      userEvent: 'select',
+    });
+    return true;
+  };
+}
+
+const pageKeymap: KeyBinding[] = [
+  { key: 'PageDown', run: byPage(true, false), shift: byPage(true, true) },
+  { key: 'PageUp', run: byPage(false, false), shift: byPage(false, true) },
+];
 
 /**
  * Build the base set of CodeMirror extensions shared by every editor instance.
@@ -77,7 +119,7 @@ export function baseExtensions(collab?: Collab): Extension[] {
     dropCursor(),
     EditorView.lineWrapping,
     EditorView.contentAttributes.of({ 'aria-label': 'Document' }),
-    keymap.of([...editing(markdownKeymap), ...defaultKeymap, indentWithTab]),
+    keymap.of([...editing(markdownKeymap), ...pageKeymap, ...defaultKeymap, indentWithTab]),
     // addKeymap:false — our markdownKeymap binds Enter/Backspace instead (with
     // tight-list continuation); see commands.ts.
     markdown({ base: markdownLanguage, codeLanguages, addKeymap: false, extensions: [mathBlock, highlight, footnote] }),
