@@ -33,6 +33,11 @@ All notable changes to MD-Docs are documented here. This project adheres to
   note. In read mode the footnotes are numbered as in Obsidian's reading view,
   named and inline ones included, and listed at the end of the document, each
   with a ↩ back to the text.
+- Mermaid diagrams open full screen: a button in a diagram's top right corner
+  (shown on hover where there is a mouse) draws it over the whole window,
+  fitted to it. A drag pans it, the wheel or a pinch zooms about the pointer,
+  and Escape or the × closes it. It works from the history's Rendered view
+  too. (#68)
 
 ### Changed
 - Scrolling past math is smoother: a formula is drawn once, as HTML, instead of
