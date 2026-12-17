@@ -63,6 +63,10 @@ All notable changes to MD-Docs are documented here. This project adheres to
   autocompletion tables, unused code-highlighting dialects, and a schema
   module Yjs's logging pulled in. The app also parses 37 KB less script at
   start.
+- On a narrow screen only the toolbar's editing commands scroll sideways;
+  the read-mode button and the ⋮ menu stay put after them instead of
+  bouncing along on iOS. The side with more commands to scroll to fades out,
+  and nothing fades once everything fits. (#63)
 - The editor keeps a 10px gutter at the window's sides, so no box, bar or line
   touches the edge.
 - Bold, italic and strikethrough (buttons and shortcuts) follow the text that
@@ -105,6 +109,11 @@ All notable changes to MD-Docs are documented here. This project adheres to
   with a longer run of backticks, and padded with spaces where the text starts
   or ends with one, so it shows as one code span. Toggling it again removes
   that fence.
+- Bold, italic or strikethrough on a word that touches code, math, a link or
+  the other kind of style takes that markup along, since no marker fits
+  between them, in the selection and in what a cut leaves behind. A literal
+  marker character right outside the selection joins the new marker:
+  striking through `~a~` gives `~~a~~`, not a `~~~` code fence. (#67)
 - An edit built on someone else's edit whose send to the chat was lost no
   longer stays invisible to other devices until someone reopens the app. A
   device that holds the lost edit passes it on quietly, without claiming it,
