@@ -597,8 +597,26 @@ html, body {
 #loading[hidden] { display: none; }
 #loading progress { width: min(12rem, 60vw); }
 
-/* CodeMirror fills the editor area. */
-.cm-editor { height: 100%; }
+/* CodeMirror fills the editor area, and the area around it does the
+   scrolling: .cm-scroller is not a scroll container of its own. On iPhone a
+   double tap on a word inside CodeMirror's own scroller made iOS select from
+   the top of the document to the tap instead (a bare contenteditable in the
+   same place did not); with the page's #editor scrolling it, it selects the
+   word. CodeMirror finds a scrolling ancestor itself for what it draws.
+   min-height, not height: CodeMirror scrolls the caret into view through the
+   first ancestor whose content overflows, and a fixed-height .cm-editor would
+   be that one, though it can't scroll. */
+.cm-editor { min-height: 100%; }
+.cm-editor .cm-scroller {
+  overflow: visible !important;
+  height: auto !important;
+  /* Down to the bottom of the area on a short note, with the text filling
+     it as CodeMirror's own min-height: 100% did against a fixed height.
+     Without it Chromium typed a multi-line insert into an empty note with a
+     newline too many. */
+  flex-grow: 1;
+}
+.cm-editor .cm-content { align-self: stretch; }
 /* CM6 draws the caret as a bordered element (drawSelection/dropCursor); its
    default is black, invisible on the dark background — tie it to the theme. */
 .cm-editor .cm-cursor, .cm-editor .cm-dropCursor { border-left-color: var(--fg); }

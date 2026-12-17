@@ -90,6 +90,10 @@ All notable changes to MD-Docs are documented here. This project adheres to
   progress bar shows; after 10 seconds the document appears regardless.
 
 ### Fixed
+- On iPhone a double tap on a word selects that word again, instead of
+  everything from the top of the document to it. iOS got this wrong in
+  CodeMirror's own scrolling box; the editor area around it now does the
+  scrolling.
 - A double tap or double-click on a line with hidden markup selects the word
   under it. The first press revealed the line's `**` or `# ` at once, which
   shifted the text, so the second landed elsewhere: on the word beside it, or
