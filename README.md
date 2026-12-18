@@ -68,16 +68,14 @@ about 710 KB; the diagram and math renderers load only once a note uses them.
   shortcuts work (Ctrl/⌘+B, I, …) and the help lists them.
 - Read mode, for reading without opening the keyboard by accident.
 - Light and dark themes.
-- Edits are saved on the device as you type, so a crash or a closed app loses
-  nothing.
+- Edits are also kept on the device as you type, so an edit the chat never
+  got (a phone that suspended the app mid-send, say) goes out the next time
+  you open the document.
 
 **Safe with every member of the chat**: links open only for `http(s)` and
 `mailto`, a drawing is stripped of scripts and links, and how much time math
 and diagrams may take is capped, so one member's note cannot hang or crash
 another member's app.
-
-Some of these, such as callouts, highlights and footnotes, are on `main` and
-not yet in a release; [`CHANGELOG.md`](./CHANGELOG.md) says what shipped when.
 
 ## Limitations
 
