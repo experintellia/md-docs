@@ -4,9 +4,10 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const XLINK_NS = 'http://www.w3.org/1999/xlink';
 
 // What a drawing needs, and nothing that runs, navigates or loads: no script,
-// foreignObject, image, style, or animation (`<set attributeName="href"
-// to="javascript:…">` turns a harmless `<a>` into a link). Names as the HTML
-// parser gives them, case and all.
+// foreignObject, image or style. Animation is kept, but only of how a shape
+// looks (ANIMATED): `<set attributeName="href" to="javascript:…">` would turn
+// a harmless `<a>` into a link. No `<mpath>`, whose reference animateMotion's
+// own `path` makes unneeded. Names as the HTML parser gives them, case and all.
 const ELEMENTS = new Set([
   'svg', 'g', 'defs', 'symbol', 'use', 'title', 'desc', 'a', 'switch',
   'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon',
@@ -17,6 +18,20 @@ const ELEMENTS = new Set([
   'feDropShadow', 'feFlood', 'feFuncA', 'feFuncB', 'feFuncG', 'feFuncR',
   'feGaussianBlur', 'feMerge', 'feMergeNode', 'feMorphology', 'feOffset',
   'fePointLight', 'feSpecularLighting', 'feSpotLight', 'feTile', 'feTurbulence',
+  'animate', 'animateTransform', 'animateMotion', 'set',
+]);
+
+// The attributes an animation may change: paint, placement and size. Not a
+// link or a reference (`href`), not `style` or `class`, and not a path's `d`
+// or `points`, whose vertices MAX_DRAWN counts for markers from the attribute
+// as written. A name outside this set is dropped, which leaves the animation
+// animating nothing.
+const ANIMATED = new Set([
+  'opacity', 'fill-opacity', 'stroke-opacity', 'stop-opacity', 'fill', 'stroke', 'stop-color',
+  'stroke-width', 'stroke-dasharray', 'stroke-dashoffset', 'visibility', 'display',
+  'transform', 'gradientTransform', 'patternTransform',
+  'x', 'y', 'width', 'height', 'cx', 'cy', 'r', 'rx', 'ry', 'x1', 'y1', 'x2', 'y2',
+  'dx', 'dy', 'offset', 'font-size', 'letter-spacing', 'stdDeviation',
 ]);
 
 // A value that could fetch: any `url(` but one to an element of the file
@@ -35,6 +50,7 @@ const keepAttr = (attr: Attr): boolean =>
   && !/^(on|xmlns)/i.test(attr.localName)
   && (attr.namespaceURI === null || (attr.namespaceURI === XLINK_NS && attr.localName === 'href'))
   && (attr.localName !== 'href' || attr.value.trim().startsWith('#'))
+  && (attr.localName !== 'attributeName' || ANIMATED.has(attr.value.trim()))
   && !FETCHES.test(attr.value);
 
 /**

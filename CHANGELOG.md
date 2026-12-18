@@ -39,6 +39,12 @@ All notable changes to MD-Docs are documented here. This project adheres to
   and Escape or the × closes it. It works from the history's Rendered view
   too. (#68)
 
+- A raw `<svg>` block keeps its SMIL animation (`<animate>`,
+  `<animateTransform>`, `<animateMotion>`, `<set>`), so a drawing in a note
+  can move. Only how a shape looks may change: paint, opacity, placement and
+  size. An animation of a link, a reference, a style or a path's points is
+  dropped, as is `<mpath>`.
+
 ### Changed
 - Scrolling past math is smoother: a formula is drawn once, as HTML, instead of
   also as a hidden MathML copy that the browser laid out too (about a quarter

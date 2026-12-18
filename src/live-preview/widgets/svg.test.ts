@@ -60,3 +60,34 @@ test('a <use> inside a gradient, mask or pattern reference counts its copies too
   const users = '<rect width="1" height="1" fill="url(#p)"/>'.repeat(200);
   assert.equal(sanitizeSvg(`<svg><defs><pattern id="p">${big}</pattern></defs>${users}</svg>`), null);
 });
+
+test('SMIL animation of how a shape looks is kept', () => {
+  const svg = sanitizeSvg(
+    '<svg><rect width="9" height="9">'
+    + '<animate attributeName="opacity" values="0;1" dur="1s" fill="freeze"/>'
+    + '<animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="2s" repeatCount="indefinite"/>'
+    + '<set attributeName="fill" to="#f00" begin="1s"/>'
+    + '</rect><circle r="2"><animateMotion path="M0 0 L9 9" dur="1s"/></circle></svg>',
+  );
+  for (const kept of ['<animate ', 'attributeName="opacity"', '<animateTransform', 'attributeName="transform"', '<set ', 'attributeName="fill"', '<animateMotion', 'path="M0 0 L9 9"']) {
+    assert.ok(svg?.includes(kept), `${kept} kept: ${svg}`);
+  }
+});
+
+test('an animation of a link, a reference or a style loses what it animates', () => {
+  for (const name of ['href', 'xlink:href', 'style', 'class', 'onclick', 'HREF', 'd', 'points']) {
+    const svg = sanitizeSvg(`<svg><a><animate attributeName="${name}" values="javascript:alert(1)" dur="1s"/><rect width="9" height="9"/></a></svg>`);
+    assert.ok(svg !== null, name);
+    assert.ok(!svg.includes('attributeName'), `${name} dropped: ${svg}`);
+  }
+});
+
+test('an animated value that fetches is dropped', () => {
+  const svg = sanitizeSvg('<svg><rect width="9" height="9"><animate attributeName="fill" values="url(http://evil.test/a#b);red" dur="1s"/></rect></svg>');
+  assert.ok(svg !== null && !svg.includes('evil'), `${svg}`);
+});
+
+test('animateMotion follows only its own path, never a referenced one', () => {
+  const svg = sanitizeSvg('<svg><path id="p" d="M0 0 L9 9"/><circle r="2"><animateMotion dur="1s"><mpath href="#p"/></animateMotion></circle></svg>');
+  assert.ok(svg !== null && !svg.includes('mpath'), `${svg}`);
+});
