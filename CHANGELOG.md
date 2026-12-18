@@ -6,8 +6,9 @@ All notable changes to MD-Docs are documented here. This project adheres to
 ## [Unreleased]
 
 ### Added
-- Ctrl+↑ and Ctrl+↓ move the caret's line, or the selected lines, up or down,
-  as in Kate (⌥↑/⌥↓ on a Mac, where Ctrl+arrows belong to the system).
+- Ctrl+↑ and Ctrl+↓ move the caret's line, or the selected lines, up or down.
+  Alt+↑/↓, as in VS Code and Zed, does the same. On a Mac it is ⌥↑/⌥↓, since
+  Ctrl+arrows belong to the system there.
 - On a desktop, the help lists the keyboard shortcuts, as Ctrl+B or ⌘B to match the
   platform, and a toolbar button's tooltip shows its shortcut (#64).
 - Obsidian callouts: a quote whose first line is `> [!info] Title` is drawn as
