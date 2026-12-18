@@ -20,7 +20,7 @@ import { codeLanguages } from './live-preview/code-languages.ts';
 import { highlight } from './live-preview/highlight.ts';
 import { footnote } from './live-preview/footnote.ts';
 import { mathBlock } from './live-preview/math.ts';
-import { markdownKeymap } from './commands.ts';
+import { markdownKeymap, moveLineKeymap } from './commands.ts';
 import { hidePeerFlagsWhenCovered } from './peer-flags.ts';
 import type { Collab } from './collab.ts';
 
@@ -119,7 +119,7 @@ export function baseExtensions(collab?: Collab): Extension[] {
     dropCursor(),
     EditorView.lineWrapping,
     EditorView.contentAttributes.of({ 'aria-label': 'Document' }),
-    keymap.of([...editing(markdownKeymap), ...pageKeymap, ...defaultKeymap, indentWithTab]),
+    keymap.of([...editing(markdownKeymap), ...moveLineKeymap, ...pageKeymap, ...defaultKeymap, indentWithTab]),
     // addKeymap:false — our markdownKeymap binds Enter/Backspace instead (with
     // tight-list continuation); see commands.ts.
     markdown({ base: markdownLanguage, codeLanguages, addKeymap: false, extensions: [mathBlock, highlight, footnote] }),

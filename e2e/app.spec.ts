@@ -67,6 +67,24 @@ test('PageDown and PageUp page by the editor area and keep the caret where it wa
   expect(Math.abs((await caretY()) - before)).toBeLessThan(30);
 });
 
+test('Ctrl+Up and Ctrl+Down move the caret\'s line', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'no hardware keyboard');
+  // On a Mac (CI's WebKit) Ctrl+arrows stay the system's, and ⌥ moves lines.
+  const mod = (await page.evaluate(() => /Mac/.test(navigator.platform))) ? 'Alt' : 'Control';
+  await page.keyboard.insertText('one\ntwo\nthree');
+  // The caret is on "three": up past "two", then back down.
+  const lines = () => page.locator('.cm-line').allInnerTexts();
+  await page.keyboard.press(`${mod}+ArrowUp`);
+  await expect.poll(lines).toEqual(['one', 'three', 'two']);
+  await page.keyboard.press(`${mod}+ArrowUp`);
+  await expect.poll(lines).toEqual(['three', 'one', 'two']);
+  await page.keyboard.press(`${mod}+ArrowDown`);
+  await expect.poll(lines).toEqual(['one', 'three', 'two']);
+  // The caret travels with the line, so typing goes on where it was.
+  await page.keyboard.insertText('!');
+  await expect.poll(lines).toEqual(['one', 'three!', 'two']);
+});
+
 test('typing at the end of a long note keeps the caret in view', async ({ page }) => {
   // CodeMirror scrolls through the first ancestor that overflows: with
   // #editor doing the scrolling, that must not be a .cm-editor that can't.
@@ -950,5 +968,11 @@ test('the help lists keyboard shortcuts on a desktop, not on a phone', async ({ 
   const section = page.locator('#help-overlay .help-keys');
   await expect(page.getByRole('heading', { name: 'Keyboard shortcuts' })).toHaveCount(isMobile ? 0 : 1);
   if (isMobile) await expect(section).toBeHidden();
-  else await expect(section).toContainText('Bold');
+  else {
+    await expect(section).toContainText('Bold');
+    // An up/down pair is one keycap, so the key column stays narrow.
+    const mac = await page.evaluate(() => /Mac/.test(navigator.platform));
+    await expect(section.locator('tr', { hasText: 'Move line up or down' }).locator('kbd'))
+      .toHaveText(mac ? ['⌥↑/↓'] : ['Ctrl+↑/↓', 'Alt+↑/↓']);
+  }
 });
