@@ -22,17 +22,50 @@ const ELEMENTS = new Set([
 ]);
 
 // The attributes an animation may change: paint, placement and size. Not a
-// link or a reference (`href`), not `style` or `class`, and not a path's `d`
-// or `points`, whose vertices MAX_DRAWN counts for markers from the attribute
-// as written. A name outside this set is dropped, which leaves the animation
-// animating nothing.
+// link or a reference (`href`), not `style` or `class`, not a path's `d` or
+// `points`, whose vertices MAX_DRAWN counts for markers from the attribute as
+// written, and not a blur's `stdDeviation`, which redraws a filter region
+// every frame. An animation of any other name is dropped (tameAnimations).
 const ANIMATED = new Set([
   'opacity', 'fill-opacity', 'stroke-opacity', 'stop-opacity', 'fill', 'stroke', 'stop-color',
   'stroke-width', 'stroke-dasharray', 'stroke-dashoffset', 'visibility', 'display',
   'transform', 'gradientTransform', 'patternTransform',
   'x', 'y', 'width', 'height', 'cx', 'cy', 'r', 'rx', 'ry', 'x1', 'y1', 'x2', 'y2',
-  'dx', 'dy', 'offset', 'font-size', 'letter-spacing', 'stdDeviation',
+  'dx', 'dy', 'offset', 'font-size', 'letter-spacing',
 ]);
+
+const ANIMATIONS = 'animate, animateTransform, animateMotion, set';
+
+// An animation costs the renderer every frame it is on screen, where a still
+// drawing costs once: past this many the drawing is kept still.
+const MAX_ANIMATED = 100;
+
+// The longest `path` an animateMotion may follow, in characters: a few hundred
+// points. MAX_DRAWN does not count it, and a long one costs every frame.
+const MAX_MOTION_PATH = 4000;
+
+/**
+ * Drops each animation that has nothing it may animate left after the
+ * attribute pass, so no `to="javascript:…"` is carried along, and each that
+ * moves or resizes the drawing itself (its `width`, `height`, `x`, `y`): the
+ * image would change size with no `load`, and the text below would jump on
+ * every cycle. Past MAX_ANIMATED animations, drops them all.
+ */
+function tameAnimations(root: Element): void {
+  const animations = [...root.querySelectorAll(ANIMATIONS)];
+  for (const el of animations) {
+    const name = el.getAttribute('attributeName');
+    const href = el.getAttribute('href') ?? el.getAttributeNS(XLINK_NS, 'href');
+    const id = href?.trim().slice(1);
+    const target = href ? [root, ...root.querySelectorAll('[id]')].find((e) => e.id === id) : el.parentElement;
+    const drop = el.localName === 'animateMotion'
+      ? (el.getAttribute('path') ?? '').length > MAX_MOTION_PATH
+      : name === null || (target === root && ['width', 'height', 'x', 'y'].includes(name.trim()));
+    if (drop) el.remove();
+  }
+  const left = root.querySelectorAll(ANIMATIONS);
+  if (left.length > MAX_ANIMATED) for (const el of left) el.remove();
+}
 
 // A value that could fetch: any `url(` but one to an element of the file
 // (`url(#grad)`), CSS's other loaders, an at-rule, and any backslash, since
@@ -78,6 +111,7 @@ export function sanitizeSvg(source: string): string | null {
       if (!keepAttr(attr)) el.removeAttributeNode(attr);
     }
   }
+  tameAnimations(root);
   const svg = new XMLSerializer().serializeToString(root);
   // Read back the way a saved file would be, and refuse it if that reads as
   // anything we did not keep — whatever else the round trip turns out to do.

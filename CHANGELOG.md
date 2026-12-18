@@ -38,12 +38,13 @@ All notable changes to MD-Docs are documented here. This project adheres to
   fitted to it. A drag pans it, the wheel or a pinch zooms about the pointer,
   and Escape or the × closes it. It works from the history's Rendered view
   too. (#68)
-
 - A raw `<svg>` block keeps its SMIL animation (`<animate>`,
   `<animateTransform>`, `<animateMotion>`, `<set>`), so a drawing in a note
   can move. Only how a shape looks may change: paint, opacity, placement and
-  size. An animation of a link, a reference, a style or a path's points is
-  dropped, as is `<mpath>`.
+  size. An animation of a link, a reference, a style, a path's points, a
+  blur's strength or the drawing's own size is removed, as is `<mpath>`, and
+  a drawing with more than 100 animations is kept still: each one costs
+  work on every frame.
 
 ### Changed
 - Scrolling past math is smoother: a formula is drawn once, as HTML, instead of
