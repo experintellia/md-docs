@@ -69,14 +69,16 @@ test('PageDown and PageUp page by the editor area and keep the caret where it wa
 
 test('Ctrl+Up and Ctrl+Down move the caret\'s line', async ({ page, isMobile }) => {
   test.skip(isMobile, 'no hardware keyboard');
+  // On a Mac (CI's WebKit) Ctrl+arrows stay the system's, and ⌥ moves lines.
+  const mod = (await page.evaluate(() => /Mac/.test(navigator.platform))) ? 'Alt' : 'Control';
   await page.keyboard.insertText('one\ntwo\nthree');
   // The caret is on "three": up past "two", then back down.
   const lines = () => page.locator('.cm-line').allInnerTexts();
-  await page.keyboard.press('Control+ArrowUp');
+  await page.keyboard.press(`${mod}+ArrowUp`);
   await expect.poll(lines).toEqual(['one', 'three', 'two']);
-  await page.keyboard.press('Control+ArrowUp');
+  await page.keyboard.press(`${mod}+ArrowUp`);
   await expect.poll(lines).toEqual(['three', 'one', 'two']);
-  await page.keyboard.press('Control+ArrowDown');
+  await page.keyboard.press(`${mod}+ArrowDown`);
   await expect.poll(lines).toEqual(['one', 'three', 'two']);
   // The caret travels with the line, so typing goes on where it was.
   await page.keyboard.insertText('!');

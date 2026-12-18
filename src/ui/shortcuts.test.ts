@@ -44,7 +44,8 @@ test('undo, redo and indent are listed with the keys their keymaps bind', () => 
 
 test('moving lines is listed with the keys the editor binds', () => {
   const move = SHORTCUTS.find((s) => s.label === 'Move line up or down');
-  assert.deepEqual(move?.keys, ['Ctrl-ArrowUp', 'Ctrl-ArrowDown']);
+  // Alt+Up/Down is CodeMirror's own (defaultKeymap), the VS Code and Zed keys.
+  assert.deepEqual(move?.keys, ['Ctrl-ArrowUp', 'Ctrl-ArrowDown', 'Alt-ArrowUp', 'Alt-ArrowDown']);
   // macOS keeps Ctrl+Up/Down for Mission Control; ⌥↑/⌥↓ is CodeMirror's own.
   assert.deepEqual(move?.mac, ['Alt-ArrowUp', 'Alt-ArrowDown']);
   for (const key of [...move!.keys, ...move!.mac!]) {

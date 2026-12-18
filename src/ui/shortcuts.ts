@@ -20,7 +20,7 @@ export const SHORTCUTS: Shortcut[] = [
   { label: 'Bullet list', keys: ['Mod-Shift-8'] },
   { label: 'Checklist item', keys: ['Mod-Shift-c'] },
   { label: 'Indent or outdent a list item', keys: ['Tab', 'Shift-Tab'] },
-  { label: 'Move line up or down', keys: ['Ctrl-ArrowUp', 'Ctrl-ArrowDown'], mac: ['Alt-ArrowUp', 'Alt-ArrowDown'] },
+  { label: 'Move line up or down', keys: ['Ctrl-ArrowUp', 'Ctrl-ArrowDown', 'Alt-ArrowUp', 'Alt-ArrowDown'], mac: ['Alt-ArrowUp', 'Alt-ArrowDown'] },
   { label: 'Undo', keys: ['Mod-z'] },
   // yUndoManagerKeymap and historyKeymap: Mod-y, or Mod-Shift-z on macOS.
   { label: 'Redo', keys: ['Mod-y'], mac: ['Mod-Shift-z'] },
