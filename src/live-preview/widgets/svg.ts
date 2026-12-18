@@ -4,9 +4,10 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const XLINK_NS = 'http://www.w3.org/1999/xlink';
 
 // What a drawing needs, and nothing that runs, navigates or loads: no script,
-// foreignObject, image, style, or animation (`<set attributeName="href"
-// to="javascript:…">` turns a harmless `<a>` into a link). Names as the HTML
-// parser gives them, case and all.
+// foreignObject, image or style. Animation is kept, but only of how a shape
+// looks (ANIMATED): `<set attributeName="href" to="javascript:…">` would turn
+// a harmless `<a>` into a link. No `<mpath>`, whose reference animateMotion's
+// own `path` makes unneeded. Names as the HTML parser gives them, case and all.
 const ELEMENTS = new Set([
   'svg', 'g', 'defs', 'symbol', 'use', 'title', 'desc', 'a', 'switch',
   'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon',
@@ -17,7 +18,54 @@ const ELEMENTS = new Set([
   'feDropShadow', 'feFlood', 'feFuncA', 'feFuncB', 'feFuncG', 'feFuncR',
   'feGaussianBlur', 'feMerge', 'feMergeNode', 'feMorphology', 'feOffset',
   'fePointLight', 'feSpecularLighting', 'feSpotLight', 'feTile', 'feTurbulence',
+  'animate', 'animateTransform', 'animateMotion', 'set',
 ]);
+
+// The attributes an animation may change: paint, placement and size. Not a
+// link or a reference (`href`), not `style` or `class`, not a path's `d` or
+// `points`, whose vertices MAX_DRAWN counts for markers from the attribute as
+// written, and not a blur's `stdDeviation`, which redraws a filter region
+// every frame. An animation of any other name is dropped (tameAnimations).
+const ANIMATED = new Set([
+  'opacity', 'fill-opacity', 'stroke-opacity', 'stop-opacity', 'fill', 'stroke', 'stop-color',
+  'stroke-width', 'stroke-dasharray', 'stroke-dashoffset', 'visibility', 'display',
+  'transform', 'gradientTransform', 'patternTransform',
+  'x', 'y', 'width', 'height', 'cx', 'cy', 'r', 'rx', 'ry', 'x1', 'y1', 'x2', 'y2',
+  'dx', 'dy', 'offset', 'font-size', 'letter-spacing',
+]);
+
+const ANIMATIONS = 'animate, animateTransform, animateMotion, set';
+
+// An animation costs the renderer every frame it is on screen, where a still
+// drawing costs once: past this many the drawing is kept still.
+const MAX_ANIMATED = 100;
+
+// The longest `path` an animateMotion may follow, in characters: a few hundred
+// points. MAX_DRAWN does not count it, and a long one costs every frame.
+const MAX_MOTION_PATH = 4000;
+
+/**
+ * Drops each animation that has nothing it may animate left after the
+ * attribute pass, so no `to="javascript:…"` is carried along, and each that
+ * moves or resizes the drawing itself (its `width`, `height`, `x`, `y`): the
+ * image would change size with no `load`, and the text below would jump on
+ * every cycle. Past MAX_ANIMATED animations, drops them all.
+ */
+function tameAnimations(root: Element): void {
+  const animations = [...root.querySelectorAll(ANIMATIONS)];
+  for (const el of animations) {
+    const name = el.getAttribute('attributeName');
+    const href = el.getAttribute('href') ?? el.getAttributeNS(XLINK_NS, 'href');
+    const id = href?.trim().slice(1);
+    const target = href ? [root, ...root.querySelectorAll('[id]')].find((e) => e.id === id) : el.parentElement;
+    const drop = el.localName === 'animateMotion'
+      ? (el.getAttribute('path') ?? '').length > MAX_MOTION_PATH
+      : name === null || (target === root && ['width', 'height', 'x', 'y'].includes(name.trim()));
+    if (drop) el.remove();
+  }
+  const left = root.querySelectorAll(ANIMATIONS);
+  if (left.length > MAX_ANIMATED) for (const el of left) el.remove();
+}
 
 // A value that could fetch: any `url(` but one to an element of the file
 // (`url(#grad)`), CSS's other loaders, an at-rule, and any backslash, since
@@ -35,6 +83,7 @@ const keepAttr = (attr: Attr): boolean =>
   && !/^(on|xmlns)/i.test(attr.localName)
   && (attr.namespaceURI === null || (attr.namespaceURI === XLINK_NS && attr.localName === 'href'))
   && (attr.localName !== 'href' || attr.value.trim().startsWith('#'))
+  && (attr.localName !== 'attributeName' || ANIMATED.has(attr.value.trim()))
   && !FETCHES.test(attr.value);
 
 /**
@@ -62,6 +111,7 @@ export function sanitizeSvg(source: string): string | null {
       if (!keepAttr(attr)) el.removeAttributeNode(attr);
     }
   }
+  tameAnimations(root);
   const svg = new XMLSerializer().serializeToString(root);
   // Read back the way a saved file would be, and refuse it if that reads as
   // anything we did not keep — whatever else the round trip turns out to do.
