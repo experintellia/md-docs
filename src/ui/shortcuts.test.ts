@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { markdownKeymap, moveLineKeymap } from '../commands.ts';
-import { SHORTCUTS, ariaKeys, formatKey } from './shortcuts.ts';
+import { defaultKeymap } from '@codemirror/commands';
+import { SHORTCUTS, ariaKeys, formatKey, keyLabels } from './shortcuts.ts';
 
 test('formatKey spells a binding the way the platform labels its keys', () => {
   assert.equal(formatKey('Mod-b', false), 'Ctrl+B');
@@ -48,7 +49,21 @@ test('moving lines is listed with the keys the editor binds', () => {
   assert.deepEqual(move?.keys, ['Ctrl-ArrowUp', 'Ctrl-ArrowDown', 'Alt-ArrowUp', 'Alt-ArrowDown']);
   // macOS keeps Ctrl+Up/Down for Mission Control; ⌥↑/⌥↓ is CodeMirror's own.
   assert.deepEqual(move?.mac, ['Alt-ArrowUp', 'Alt-ArrowDown']);
-  for (const key of [...move!.keys, ...move!.mac!]) {
-    assert.ok(moveLineKeymap.some((b) => b.key === key || b.mac === key), `${key} is bound`);
+  // As CodeMirror picks a binding's key: `mac` on a Mac, else `key`.
+  const bound = (mac: boolean) => new Map([...moveLineKeymap, ...defaultKeymap]
+    .map((b) => [mac ? b.mac ?? b.key : b.key, b.run] as const));
+  for (const [mac, keys] of [[false, move!.keys], [true, move!.mac!]] as const) {
+    const run = bound(mac);
+    for (const key of keys) {
+      assert.equal(run.get(key)?.name, key.endsWith('Up') ? 'moveLineUp' : 'moveLineDown', `${key} (mac: ${mac})`);
+    }
   }
+});
+
+test('the help shows an up/down pair as one key', () => {
+  const move = SHORTCUTS.find((s) => s.label === 'Move line up or down')!;
+  assert.deepEqual(keyLabels(move, false), ['Ctrl+↑/↓', 'Alt+↑/↓']);
+  assert.deepEqual(keyLabels(move, true), ['⌥↑/↓']);
+  const indent = SHORTCUTS.find((s) => s.keys.includes('Tab'))!;
+  assert.deepEqual(keyLabels(indent, false), ['Tab', 'Shift+Tab']);
 });

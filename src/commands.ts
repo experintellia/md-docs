@@ -645,6 +645,6 @@ export const markdownKeymap: KeyBinding[] = [
  *  macOS Ctrl+Up/Down is Mission Control and CodeMirror's page keys, so there
  *  it stays ⌥↑/⌥↓. moveLine stands down in read mode by itself. */
 export const moveLineKeymap: KeyBinding[] = [
-  { key: 'Ctrl-ArrowUp', mac: 'Alt-ArrowUp', run: moveLineUp, preventDefault: true },
-  { key: 'Ctrl-ArrowDown', mac: 'Alt-ArrowDown', run: moveLineDown, preventDefault: true },
+  { key: 'Ctrl-ArrowUp', mac: 'Alt-ArrowUp', run: moveLineUp },
+  { key: 'Ctrl-ArrowDown', mac: 'Alt-ArrowDown', run: moveLineDown },
 ];

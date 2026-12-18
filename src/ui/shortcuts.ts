@@ -7,7 +7,7 @@
 export interface Shortcut {
   label: string;
   keys: string[];
-  /** Where macOS binds other keys (redo). */
+  /** Where macOS binds other keys (redo, moving lines). */
   mac?: string[];
 }
 
@@ -55,3 +55,14 @@ export function ariaKeys(key: string, mac = isMac()): string {
 
 /** The keys a shortcut is pressed with on this platform. */
 export const keysOf = (s: Shortcut, mac = isMac()): string[] => (mac && s.mac) || s.keys;
+
+/** The keycaps for a shortcut, with an ArrowUp/ArrowDown pair as one: `Ctrl+↑/↓`. */
+export function keyLabels(s: Shortcut, mac = isMac()): string[] {
+  const keys = keysOf(s, mac);
+  return keys
+    .filter((k) => !(k.endsWith('-ArrowDown') && keys.includes(k.replace(/Down$/, 'Up'))))
+    .map((k) => {
+      const label = formatKey(k, mac);
+      return k.endsWith('-ArrowUp') && keys.includes(k.replace(/Up$/, 'Down')) ? `${label}/↓` : label;
+    });
+}

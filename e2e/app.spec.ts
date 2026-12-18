@@ -968,5 +968,11 @@ test('the help lists keyboard shortcuts on a desktop, not on a phone', async ({ 
   const section = page.locator('#help-overlay .help-keys');
   await expect(page.getByRole('heading', { name: 'Keyboard shortcuts' })).toHaveCount(isMobile ? 0 : 1);
   if (isMobile) await expect(section).toBeHidden();
-  else await expect(section).toContainText('Bold');
+  else {
+    await expect(section).toContainText('Bold');
+    // An up/down pair is one keycap, so the key column stays narrow.
+    const mac = await page.evaluate(() => /Mac/.test(navigator.platform));
+    await expect(section.locator('tr', { hasText: 'Move line up or down' }).locator('kbd'))
+      .toHaveText(mac ? ['⌥↑/↓'] : ['Ctrl+↑/↓', 'Alt+↑/↓']);
+  }
 });

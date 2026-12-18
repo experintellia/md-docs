@@ -35,7 +35,7 @@ import { faSvg, onPress, utilButton } from './icon.ts';
 import { trapFocus } from './modal.ts';
 import { historyButton } from './history-view.ts';
 import { isMobile } from '../peer-flags.ts';
-import { SHORTCUTS, ariaKeys, formatKey, keysOf } from './shortcuts.ts';
+import { SHORTCUTS, ariaKeys, formatKey, keyLabels } from './shortcuts.ts';
 import type { Collab } from '../collab.ts';
 
 interface Action {
@@ -294,7 +294,7 @@ function buildHelp(): HTMLElement {
       <section class="help-keys-section">
       <h2>Keyboard shortcuts</h2>
       <table class="help-keys">
-        ${SHORTCUTS.map((s) => `<tr><td>${keysOf(s).map((k) => `<kbd>${formatKey(k)}</kbd>`).join(' ')}</td><td>${s.label}</td></tr>`).join('')}
+        ${SHORTCUTS.map((s) => `<tr><td>${keyLabels(s).map((k) => `<kbd>${k}</kbd>`).join(' ')}</td><td>${s.label}</td></tr>`).join('')}
       </table>
       </section>
     </div>`;
