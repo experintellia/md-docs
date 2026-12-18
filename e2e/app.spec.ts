@@ -67,6 +67,22 @@ test('PageDown and PageUp page by the editor area and keep the caret where it wa
   expect(Math.abs((await caretY()) - before)).toBeLessThan(30);
 });
 
+test('Ctrl+Up and Ctrl+Down move the caret\'s line, as in Kate', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'no hardware keyboard');
+  await page.keyboard.insertText('one\ntwo\nthree');
+  // The caret is on "three": up past "two", then back down.
+  const lines = () => page.locator('.cm-line').allInnerTexts();
+  await page.keyboard.press('Control+ArrowUp');
+  await expect.poll(lines).toEqual(['one', 'three', 'two']);
+  await page.keyboard.press('Control+ArrowUp');
+  await expect.poll(lines).toEqual(['three', 'one', 'two']);
+  await page.keyboard.press('Control+ArrowDown');
+  await expect.poll(lines).toEqual(['one', 'three', 'two']);
+  // The caret travels with the line, so typing goes on where it was.
+  await page.keyboard.insertText('!');
+  await expect.poll(lines).toEqual(['one', 'three!', 'two']);
+});
+
 test('typing at the end of a long note keeps the caret in view', async ({ page }) => {
   // CodeMirror scrolls through the first ancestor that overflows: with
   // #editor doing the scrolling, that must not be a .cm-editor that can't.

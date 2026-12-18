@@ -20,6 +20,7 @@ export const SHORTCUTS: Shortcut[] = [
   { label: 'Bullet list', keys: ['Mod-Shift-8'] },
   { label: 'Checklist item', keys: ['Mod-Shift-c'] },
   { label: 'Indent or outdent a list item', keys: ['Tab', 'Shift-Tab'] },
+  { label: 'Move line up or down', keys: ['Ctrl-ArrowUp', 'Ctrl-ArrowDown'], mac: ['Alt-ArrowUp', 'Alt-ArrowDown'] },
   { label: 'Undo', keys: ['Mod-z'] },
   // yUndoManagerKeymap and historyKeymap: Mod-y, or Mod-Shift-z on macOS.
   { label: 'Redo', keys: ['Mod-y'], mac: ['Mod-Shift-z'] },
@@ -30,11 +31,13 @@ export const isMac = (): boolean =>
   typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform);
 
 const keyName = (k: string): string => (k.length === 1 ? k.toUpperCase() : k);
+const ARROWS: Record<string, string> = { ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→' };
 
 /** `Mod-Shift-x` as a keycap label: `Ctrl+Shift+X`, or `⌘⇧X` on a Mac. */
 export function formatKey(key: string, mac = isMac()): string {
   const parts = key.split('-');
-  const last = keyName(parts.pop()!);
+  const k = parts.pop()!;
+  const last = ARROWS[k] ?? keyName(k);
   if (mac) {
     const sym: Record<string, string> = { Mod: '⌘', Shift: '⇧', Alt: '⌥', Ctrl: '⌃' };
     return parts.map((p) => sym[p] ?? p).join('') + last;

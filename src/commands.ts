@@ -5,6 +5,7 @@ import {
   type SelectionRange,
   type Transaction,
 } from '@codemirror/state';
+import { moveLineDown, moveLineUp } from '@codemirror/commands';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import type { SyntaxNode } from '@lezer/common';
 import type { Command, KeyBinding } from '@codemirror/view';
@@ -636,4 +637,14 @@ export const markdownKeymap: KeyBinding[] = [
   { key: 'Mod-Shift-h', run: cycleHeading },
   { key: 'Mod-Shift-8', run: toggleBullet },
   { key: 'Mod-Shift-c', run: toggleChecklist },
+];
+
+/** Ctrl+Up/Down moves the caret's line (or the selected lines), as Kate and
+ *  VS Code's Alt+Up/Down do. CodeMirror's defaultKeymap binds Alt-ArrowUp/Down
+ *  to the same commands; Ctrl+arrow is the one people from Kate reach for. On
+ *  macOS Ctrl+Up/Down is Mission Control and CodeMirror's page keys, so there
+ *  it stays ⌥↑/⌥↓. moveLine stands down in read mode by itself. */
+export const moveLineKeymap: KeyBinding[] = [
+  { key: 'Ctrl-ArrowUp', mac: 'Alt-ArrowUp', run: moveLineUp, preventDefault: true },
+  { key: 'Ctrl-ArrowDown', mac: 'Alt-ArrowDown', run: moveLineDown, preventDefault: true },
 ];
