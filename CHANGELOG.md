@@ -5,7 +5,7 @@ All notable changes to MD-Docs are documented here. This project adheres to
 
 ## [Unreleased]
 
-## [0.6.0] - 2026-12-21
+## [0.6.0] - 2026-12-22
 
 ### Added
 - Ctrl+↑ and Ctrl+↓ move the caret's line, or the selected lines, up or down.
