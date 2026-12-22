@@ -5,6 +5,8 @@ All notable changes to MD-Docs are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-22
+
 ### Added
 - Ctrl+↑ and Ctrl+↓ move the caret's line, or the selected lines, up or down.
   Alt+↑/↓, as in VS Code and Zed, does the same. On a Mac it is ⌥↑/⌥↓, since
@@ -50,6 +52,7 @@ All notable changes to MD-Docs are documented here. This project adheres to
   work on every frame.
 
 ### Changed
+- The `.xdc` is 698 KB, down from 712 KB in 0.5.0.
 - Scrolling past math is smoother: a formula is drawn once, as HTML, instead of
   also as a hidden MathML copy that the browser laid out too (about a quarter
   less time frozen while scrolling a math-heavy note on a phone-speed CPU).
