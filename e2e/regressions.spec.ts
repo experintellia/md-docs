@@ -354,8 +354,9 @@ test('the toolbar fades the side its commands scroll on to', async ({ page, isMo
   test.skip(!isMobile, 'touch layout');
   const cmds = page.locator('.md-tool-cmds');
   const mask = (): Promise<string> => cmds.evaluate((el) => getComputedStyle(el).maskImage);
+  await page.setViewportSize({ width: 500, height: 640 });
   await open(page);
-  // Everything fits at the phone's width: nothing to hint at.
+  // Everything fits at this width: nothing to hint at.
   await expect(cmds).not.toHaveClass(/more-/);
   expect(await mask()).toBe('none');
   await page.setViewportSize({ width: 300, height: 640 });
@@ -368,4 +369,37 @@ test('the toolbar fades the side its commands scroll on to', async ({ page, isMo
   await cmds.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
   await expect(cmds).toHaveClass(/\bmore-before\b/);
   await expect(cmds).not.toHaveClass(/more-after/);
+});
+
+test('buttons are at least 44 px, and the empty page says the document is shared', async ({ page, isMobile }) => {
+  await open(page);
+  const hint = page.locator('.cm-placeholder');
+  await expect(hint).toContainText('Everyone in this chat sees and edits this document.');
+  // Both in the theme's muted colour, 4.5:1 or better; CodeMirror's grey was 3.5:1.
+  const color = (el: Element): string => getComputedStyle(el).color;
+  expect(await hint.evaluate(color)).toBe(await page.locator('#status').evaluate(color));
+
+  const bigEnough = async (selector: string): Promise<void> => {
+    const sizes = await page.locator(selector).evaluateAll((els) => els
+      .map((el) => ({ name: el.getAttribute('aria-label') ?? el.textContent, box: el.getBoundingClientRect() }))
+      .filter(({ box }) => box.width > 0)
+      .map(({ name, box }) => ({ name, width: box.width, height: box.height })));
+    expect(sizes.length, selector).toBeGreaterThan(0);
+    expect(sizes.filter((s) => s.width < 44 || s.height < 44), selector).toEqual([]);
+  };
+  await write(page, 'one');
+  await page.reload();
+  await bigEnough('#toolbar button');
+  const more = page.getByRole('button', { name: 'More' });
+  if (await more.isVisible()) {
+    await press(more, isMobile);
+    await bigEnough('.md-tool-menu button');
+  }
+  await press(page.getByRole('button', { name: 'Document history' }), isMobile);
+  await press(page.locator('.hist-row').first(), isMobile);
+  await press(page.locator('#history-overlay [data-act="mode"]'), isMobile);
+  await bigEnough('#history-overlay button');
+  await page.keyboard.press('Escape');
+  await press(page.locator('#history-overlay [data-act="restore"]'), isMobile);
+  await bigEnough('#confirm-overlay button');
 });

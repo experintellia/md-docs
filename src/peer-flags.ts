@@ -1,4 +1,4 @@
-import { ViewPlugin, type EditorView, type ViewUpdate } from '@codemirror/view';
+import { EditorView } from '@codemirror/view';
 
 export const isMobile = (): boolean => window.matchMedia('(pointer: coarse)').matches;
 
@@ -31,14 +31,10 @@ function hideCoveredFlags(view: EditorView): void {
   }
 }
 
-export const hidePeerFlagsWhenCovered = ViewPlugin.fromClass(
-  class {
-    constructor(view: EditorView) {
-      if (isMobile()) hideCoveredFlags(view);
-    }
-
-    update(update: ViewUpdate): void {
-      if (isMobile()) hideCoveredFlags(update.view);
-    }
-  },
-);
+// A listener, not a ViewPlugin: a plugin's update runs before the editor's DOM
+// is redrawn, when posAtDOM still answers with a flag's place in the previous
+// document. That judged the flag by the wrong line, and threw when the document
+// had become shorter than that.
+export const hidePeerFlagsWhenCovered = EditorView.updateListener.of((update) => {
+  if (isMobile()) hideCoveredFlags(update.view);
+});
