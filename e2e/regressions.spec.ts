@@ -354,9 +354,8 @@ test('the toolbar fades the side its commands scroll on to', async ({ page, isMo
   test.skip(!isMobile, 'touch layout');
   const cmds = page.locator('.md-tool-cmds');
   const mask = (): Promise<string> => cmds.evaluate((el) => getComputedStyle(el).maskImage);
-  await page.setViewportSize({ width: 500, height: 640 });
   await open(page);
-  // Everything fits at this width: nothing to hint at.
+  // Everything fits at the phone's width: nothing to hint at.
   await expect(cmds).not.toHaveClass(/more-/);
   expect(await mask()).toBe('none');
   await page.setViewportSize({ width: 300, height: 640 });
@@ -379,17 +378,18 @@ test('buttons are at least 44 px, and the empty page says the document is shared
   const color = (el: Element): string => getComputedStyle(el).color;
   expect(await hint.evaluate(color)).toBe(await page.locator('#status').evaluate(color));
 
-  const bigEnough = async (selector: string): Promise<void> => {
+  const bigEnough = async (selector: string, minWidth = 44): Promise<void> => {
     const sizes = await page.locator(selector).evaluateAll((els) => els
       .map((el) => ({ name: el.getAttribute('aria-label') ?? el.textContent, box: el.getBoundingClientRect() }))
       .filter(({ box }) => box.width > 0)
       .map(({ name, box }) => ({ name, width: box.width, height: box.height })));
     expect(sizes.length, selector).toBeGreaterThan(0);
-    expect(sizes.filter((s) => s.width < 44 || s.height < 44), selector).toEqual([]);
+    expect(sizes.filter((s) => s.width < minWidth || s.height < 44), selector).toEqual([]);
   };
   await write(page, 'one');
   await page.reload();
-  await bigEnough('#toolbar button');
+  // Narrower on a phone, so that all of them fit.
+  await bigEnough('#toolbar button', isMobile ? 36 : 44);
   const more = page.getByRole('button', { name: 'More' });
   if (await more.isVisible()) {
     await press(more, isMobile);

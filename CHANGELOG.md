@@ -8,7 +8,7 @@ All notable changes to MD-Docs are documented here. This project adheres to
 ### Changed
 - Buttons are at least 44 px in both directions: the toolbar's, the rows of the
   ⋮ menu, and those of the history screen and its restore dialog. On a phone the
-  last toolbar commands are now a sideways scroll away.
+  toolbar's are 44 px high but stay 36 px wide, so that they all fit.
 - An empty document says that everyone in the chat sees and edits it.
 - The empty document's hint has more contrast, and the author and change counts
   in the history are larger.

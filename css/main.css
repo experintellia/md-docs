@@ -15,7 +15,8 @@
      Composites to #eff1f3 over --bg — the old solid #f0f1f3 to the eye. */
   --code-bg: rgba(175, 184, 193, 0.2);
   --selection: #b3d4fc;
-  /* The least a finger hits reliably; every button is at least this big. */
+  /* The least a finger hits reliably; every button is at least this big,
+     but for the width of the toolbar's on a phone (see .md-tool-btn). */
   --tap: 44px;
   --toolbar-height: 48px;
   /* Code-block token colours, consumed by the CodeMirror highlight style
@@ -187,6 +188,11 @@ html, body {
   flex: 0 0 auto;
 }
 .md-tool-btn svg { width: 1em; height: 1em; vertical-align: -0.125em; }
+/* A phone's width: at 44px the 10 buttons take 470px, which pushed the last
+   commands out of sight. 36px fits them all from 390px on; the height stays. */
+@media (max-width: 479px) {
+  #toolbar .md-tool-btn { min-width: 36px; }
+}
 .md-tool-btn:hover { background: rgba(127, 127, 127, 0.15); }
 .md-tool-btn:active { background: rgba(127, 127, 127, 0.3); }
 
