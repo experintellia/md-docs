@@ -5,6 +5,19 @@ All notable changes to MD-Docs are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Changed
+- Buttons are at least 44 px in both directions: the toolbar's, the rows of the
+  ⋮ menu, and those of the history screen and its restore dialog. On a phone the
+  toolbar's are 44 px high but stay 36 px wide, so that they all fit.
+- An empty document says that everyone in the chat sees and edits it.
+- The empty document's hint has more contrast, and the author and change counts
+  in the history are larger.
+
+### Fixed
+- On touch, a peer's name flag no longer stops stepping aside for the cursor
+  after the document gets much shorter, as on a restore ("CodeMirror plugin
+  crashed: RangeError: Invalid position").
+
 ## [0.6.0] - 2026-12-22
 
 ### Added

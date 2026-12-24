@@ -369,3 +369,37 @@ test('the toolbar fades the side its commands scroll on to', async ({ page, isMo
   await expect(cmds).toHaveClass(/\bmore-before\b/);
   await expect(cmds).not.toHaveClass(/more-after/);
 });
+
+test('buttons are at least 44 px, and the empty page says the document is shared', async ({ page, isMobile }) => {
+  await open(page);
+  const hint = page.locator('.cm-placeholder');
+  await expect(hint).toContainText('Everyone in this chat sees and edits this document.');
+  // Both in the theme's muted colour, 4.5:1 or better; CodeMirror's grey was 3.5:1.
+  const color = (el: Element): string => getComputedStyle(el).color;
+  expect(await hint.evaluate(color)).toBe(await page.locator('#status').evaluate(color));
+
+  const bigEnough = async (selector: string, minWidth = 44): Promise<void> => {
+    const sizes = await page.locator(selector).evaluateAll((els) => els
+      .map((el) => ({ name: el.getAttribute('aria-label') ?? el.textContent, box: el.getBoundingClientRect() }))
+      .filter(({ box }) => box.width > 0)
+      .map(({ name, box }) => ({ name, width: box.width, height: box.height })));
+    expect(sizes.length, selector).toBeGreaterThan(0);
+    expect(sizes.filter((s) => s.width < minWidth || s.height < 44), selector).toEqual([]);
+  };
+  await write(page, 'one');
+  await page.reload();
+  // Narrower on a phone, so that all of them fit.
+  await bigEnough('#toolbar button', isMobile ? 36 : 44);
+  const more = page.getByRole('button', { name: 'More' });
+  if (await more.isVisible()) {
+    await press(more, isMobile);
+    await bigEnough('.md-tool-menu button');
+  }
+  await press(page.getByRole('button', { name: 'Document history' }), isMobile);
+  await press(page.locator('.hist-row').first(), isMobile);
+  await press(page.locator('#history-overlay [data-act="mode"]'), isMobile);
+  await bigEnough('#history-overlay button');
+  await page.keyboard.press('Escape');
+  await press(page.locator('#history-overlay [data-act="restore"]'), isMobile);
+  await bigEnough('#confirm-overlay button');
+});
