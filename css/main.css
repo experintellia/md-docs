@@ -15,7 +15,10 @@
      Composites to #eff1f3 over --bg — the old solid #f0f1f3 to the eye. */
   --code-bg: rgba(175, 184, 193, 0.2);
   --selection: #b3d4fc;
-  --toolbar-height: 44px;
+  /* The least a finger hits reliably; every button is at least this big,
+     but for the width of the toolbar's on a phone (see .md-tool-btn). */
+  --tap: 44px;
+  --toolbar-height: 48px;
   /* Code-block token colours, consumed by the CodeMirror highlight style
      (src/live-preview/index.ts) — CodeMirror only toggles classes, so the
      theme swap has to happen here. */
@@ -171,8 +174,8 @@ html, body {
 }
 
 .md-tool-btn {
-  min-width: 36px;
-  height: 32px;
+  min-width: var(--tap);
+  height: var(--tap);
   padding: 0 8px;
   border: 1px solid transparent;
   border-radius: 6px;
@@ -185,6 +188,11 @@ html, body {
   flex: 0 0 auto;
 }
 .md-tool-btn svg { width: 1em; height: 1em; vertical-align: -0.125em; }
+/* A phone's width: at 44px the 10 buttons take 470px, which pushed the last
+   commands out of sight. 36px fits them all from 390px on; the height stays. */
+@media (max-width: 479px) {
+  #toolbar .md-tool-btn { min-width: 36px; }
+}
 .md-tool-btn:hover { background: rgba(127, 127, 127, 0.15); }
 .md-tool-btn:active { background: rgba(127, 127, 127, 0.3); }
 
@@ -200,10 +208,10 @@ html, body {
 .md-tool-more { display: none; }
 
 /* Fold history/theme/help into a menu on touch, and wherever the full row would
-   not fit (~470px: 12 buttons at 36px plus gaps). Strikethrough, the least
+   not fit (~610px: 13 buttons at 44px plus gaps). Strikethrough, the least
    used command, is dropped there too: it can still be typed as ~~text~~.
    ponytail: a fixed breakpoint; raise it when the toolbar gains buttons. */
-@media (pointer: coarse), (max-width: 479px) {
+@media (pointer: coarse), (max-width: 615px) {
   .md-tool-wide { display: none; }
   /* A stacking context, so its z-index (not the menu's) decides what the menu
      covers: above #status, a z-index 5 flex item on touch. */
@@ -235,6 +243,7 @@ html, body {
     align-items: center;
     gap: 10px;
     height: auto;
+    min-height: var(--tap);
     padding: 10px 14px;
     border-radius: 0;
     font-size: 0.9375rem;
@@ -390,6 +399,7 @@ html, body {
 .confirm-msg { margin: 0 0 16px; line-height: 1.5; }
 .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .confirm-actions button {
+  min-height: var(--tap);
   padding: 6px 14px;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -464,13 +474,13 @@ html, body {
 }
 .hist-row:hover { background: rgba(127, 127, 127, 0.1); }
 .hist-row.selected { background: rgba(127, 127, 127, 0.2); }
-.hist-when { font-size: 0.8125rem; }
+.hist-when { font-size: 0.875rem; }
 .hist-meta {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 0.6875rem;
+  font-size: 0.8125rem;
 }
 .hist-who { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hist-diff { flex: 0 0 auto; font-variant-numeric: tabular-nums; }
@@ -495,7 +505,7 @@ html, body {
 .hist-mode { position: relative; }
 /* height auto: it carries text, which grows with the system text size. */
 .hist-mode > [data-act="mode"] {
-  width: auto; height: auto; min-height: 32px; padding: 0 8px; font-size: 0.8125rem;
+  width: auto; height: auto; min-height: var(--tap); padding: 0 8px; font-size: 0.8125rem;
 }
 .hist-menu {
   position: absolute;
@@ -515,6 +525,7 @@ html, body {
   align-items: center;
   gap: 8px;
   width: 100%;
+  min-height: var(--tap);
   padding: 8px 12px;
   border: none;
   background: transparent;
@@ -635,6 +646,9 @@ html, body {
 }
 .cm-editor .cm-content { max-width: 760px; margin: 0 auto; }
 .cm-editor.cm-focused { outline: none; }
+/* CodeMirror's default #888 is 3.5:1 on white. !important beats its baseTheme
+   (equal specificity, loaded later). */
+.cm-editor .cm-placeholder { color: var(--muted) !important; }
 
 /* Remote-peer name flag: a legible chip regardless of the peer's colour. The
    default white text sat on the (often bright) peer colour with too little

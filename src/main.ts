@@ -86,12 +86,15 @@ function main(): void {
   // layout included. A document with 2000 batches took over a minute to open
   // on a phone-speed CPU, against under 3 s applied to the Y.Doc alone. The
   // page is hidden until the replay is done either way, so nothing shows later.
-  // The ghost text is a native CM6 placeholder, shown only while empty.
+  // The ghost text is a native CM6 placeholder, shown only while empty. In a
+  // chat it also says whose document this is, before anyone types into it.
   const mount = (): void => {
     const view = createEditor(
       editorEl,
       collab ? collab.ytext.toString() : '',
-      [placeholder('# Start writing…')],
+      [placeholder(collab
+        ? '# Start writing…\nEveryone in this chat sees and edits this document.'
+        : '# Start writing…')],
       collab,
     );
     if (toolbarEl) mountToolbar(toolbarEl, view, collab);

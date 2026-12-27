@@ -58,12 +58,15 @@ test('PageDown and PageUp page by the editor area and keep the caret where it wa
   await page.locator('.cm-line', { hasText: /^line 3$/ }).click();
   const caretY = () => page.evaluate(() => getSelection()!.getRangeAt(0).getBoundingClientRect().top);
   const before = await caretY();
+  const start = await editor.evaluate((el) => el.scrollTop);
   const height = await editor.evaluate((el) => el.clientHeight);
   await page.keyboard.press('PageDown');
   await expect.poll(() => editor.evaluate((el) => el.scrollTop)).toBeGreaterThan(height * 0.8);
   expect(Math.abs((await caretY()) - before)).toBeLessThan(30);
   await page.keyboard.press('PageUp');
-  await expect.poll(() => editor.evaluate((el) => el.scrollTop)).toBeLessThan(30);
+  // Back to within a line: a page is rounded to whole lines each way, and at
+  // some window heights (672 px of editor) the two roundings differ by one.
+  await expect.poll(() => editor.evaluate((el) => el.scrollTop)).toBeLessThan(start + 30);
   expect(Math.abs((await caretY()) - before)).toBeLessThan(30);
 });
 
