@@ -5,6 +5,14 @@ All notable changes to MD-Docs are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Changed
+- On touch, a task's checkbox can be hit over 44 px in width and the full height
+  of its row. It looks the same.
+
+### Fixed
+- On a phone the restore dialog is a small card, instead of filling the
+  whole screen.
+
 ## [0.6.1] - 2026-12-27
 
 ### Changed

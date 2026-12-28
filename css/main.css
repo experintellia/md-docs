@@ -347,7 +347,8 @@ html, body {
    max-width and the history view's list/detail split. */
 @media (max-width: 560px) {
   #help-overlay { padding: 0; }
-  .help-card {
+  /* Not every .help-card: the confirm dialog borrows the class and stays a card. */
+  #help-overlay .help-card {
     width: 100%;
     height: 100%;
     max-width: none;
