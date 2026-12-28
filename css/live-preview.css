@@ -413,7 +413,10 @@ html.dark {
   .md-task-checkbox::before {
     content: '';
     position: absolute;
-    inset-block: -0.12em;
+    /* The box sits at the top of its row; how much is left below depends on the
+       font. Reaching past the row takes nothing from the next task, whose own
+       area is on top. */
+    inset-block: -1.5px -0.3em;
     inset-inline-end: calc(-0.4em - 1.5px);
     inline-size: 44px;
   }
