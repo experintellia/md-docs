@@ -11,7 +11,6 @@ import {
   defaultKeymap,
   history,
   historyKeymap,
-  indentWithTab,
 } from '@codemirror/commands';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
@@ -119,7 +118,7 @@ export function baseExtensions(collab?: Collab): Extension[] {
     dropCursor(),
     EditorView.lineWrapping,
     EditorView.contentAttributes.of({ 'aria-label': 'Document' }),
-    keymap.of([...editing(markdownKeymap), ...moveLineKeymap, ...pageKeymap, ...defaultKeymap, indentWithTab]),
+    keymap.of([...editing(markdownKeymap), ...moveLineKeymap, ...pageKeymap, ...defaultKeymap]),
     // addKeymap:false — our markdownKeymap binds Enter/Backspace instead (with
     // tight-list continuation); see commands.ts.
     markdown({ base: markdownLanguage, codeLanguages, addKeymap: false, extensions: [mathBlock, highlight, footnote] }),

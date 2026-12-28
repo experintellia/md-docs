@@ -15,6 +15,8 @@ import {
   toggleBullet,
   toggleChecklist,
   insertNewlineContinueMarkup,
+  indentItem,
+  outdentItem,
 } from './commands.ts';
 import { mathBlock } from './live-preview/math.ts';
 import { highlight } from './live-preview/highlight.ts';
@@ -115,13 +117,13 @@ test('cycleHeading on a blank line parks the cursor after the marker', () => {
 });
 
 test('toggleBullet adds and removes a bullet, preserving indent', () => {
-  assert.equal(show(run(toggleBullet, 'hi|')), '- |hi'); // cursor parks after the marker
+  assert.equal(show(run(toggleBullet, 'hi|')), '- hi|'); // the cursor stays in the text
   assert.equal(run(toggleBullet, '- hi|').doc, 'hi');   // existing bullet removed
   assert.equal(run(toggleBullet, '  hi|').doc, '  - hi'); // indent kept
 });
 
 test('toggleChecklist: plain -> task, bullet -> task, then ticks/unticks', () => {
-  assert.equal(show(run(toggleChecklist, 'hi|')), '- [ ] |hi');     // plain line, cursor after marker
+  assert.equal(show(run(toggleChecklist, 'hi|')), '- [ ] hi|');     // plain line, the cursor stays in the text
   assert.equal(run(toggleChecklist, '- hi|').doc, '- [ ] hi');      // bullet gains a box
   assert.equal(run(toggleChecklist, '- [ ] hi|').doc, '- [x] hi');  // tick
   assert.equal(run(toggleChecklist, '- [x] hi|').doc, '- [ ] hi');  // untick
@@ -178,8 +180,74 @@ test('cycleHeading resets H4-H6 (typed by hand) back to plain text', () => {
 });
 
 test('toggleChecklist keeps indentation when creating a task', () => {
-  assert.equal(show(run(toggleChecklist, '  hi|')), '  - [ ] |hi');
-  assert.equal(show(run(toggleChecklist, '  * hi|')), '  * [ ] |hi');
+  assert.equal(show(run(toggleChecklist, '  hi|')), '  - [ ] hi|');
+  assert.equal(show(run(toggleChecklist, '  * hi|')), '  * [ ] hi|');
+});
+
+test('Checklist and Bullet keep the cursor and the selection on the text', () => {
+  for (const [cmd, marker] of [[toggleChecklist, '- [ ] '], [toggleBullet, '- ']] as const) {
+    assert.equal(show(run(cmd, 'milk|')), `${marker}milk|`);
+    assert.equal(show(run(cmd, 'mi|lk')), `${marker}mi|lk`);
+    assert.equal(show(run(cmd, '|milk')), `${marker}|milk`); // never in front of the marker
+    assert.equal(show(run(cmd, '|')), `${marker}|`);
+    assert.equal(show(run(cmd, '«milk»')), `${marker}«milk»`);
+  }
+  assert.equal(show(run(toggleChecklist, '- mi|lk')), '- [ ] mi|lk');
+  assert.equal(show(run(toggleBullet, '- [ ] mi|lk')), '- mi|lk');
+});
+
+test('Checklist, Bullet and Heading change every selected line', () => {
+  assert.equal(show(run(toggleChecklist, '«a\n\nb»\nc')), '- [ ] «a\n\n- [ ] b»\nc'); // blank lines stay blank
+  assert.equal(run(toggleChecklist, '«a\nb\n»c').doc, '- [ ] a\n- [ ] b\nc'); // ends before c: not selected
+  assert.equal(run(toggleBullet, '«a\nb»').doc, '- a\n- b');
+  assert.equal(run(cycleHeading, '«a\n\n### b»').doc, '# a\n\n# b'); // all as the first one
+  // A mix is made alike first, and only then ticked, unticked or removed.
+  assert.equal(run(toggleChecklist, '«a\n- b\n- [x] c»').doc, '- [ ] a\n- [ ] b\n- [x] c');
+  assert.equal(run(toggleChecklist, '«- [ ] a\n- [x] b»').doc, '- [x] a\n- [x] b');
+  assert.equal(run(toggleChecklist, '«- [x] a\n- [x] b»').doc, '- [ ] a\n- [ ] b');
+  assert.equal(run(toggleBullet, '«a\n- b\n- [x] c»').doc, '- a\n- b\n- c');
+  assert.equal(run(toggleBullet, '«- a\n- b»').doc, 'a\nb');
+});
+
+test('in a quote or callout the marker goes after the >', () => {
+  assert.equal(show(run(toggleChecklist, '> milk|')), '> - [ ] milk|');
+  assert.equal(run(toggleChecklist, '> - [ ] milk|').doc, '> - [x] milk');
+  assert.equal(run(toggleBullet, '> > milk|').doc, '> > - milk');
+  assert.equal(run(toggleBullet, '> - milk|').doc, '> milk');
+  assert.equal(run(cycleHeading, '> milk|').doc, '> # milk');
+  assert.equal(run(cycleHeading, '> ### milk|').doc, '> milk');
+  // The callout's own first line is no item.
+  assert.equal(run(toggleChecklist, '«> [!note] T\n> a»').doc, '> [!note] T\n> - [ ] a');
+  assert.equal(run(toggleBullet, '> [!note] T|').doc, '> [!note] T');
+});
+
+test('Checklist and Bullet on numbered items', () => {
+  assert.equal(run(toggleChecklist, '1. [ ] one|').doc, '1. [x] one');
+  assert.equal(run(toggleChecklist, '1. one|').doc, '1. [ ] one');
+  assert.equal(run(toggleBullet, '1. [x] one|').doc, '1. one');
+  assert.equal(show(run(toggleBullet, '12) one|')), '- one|');
+});
+
+test('Indent nests under a numbered item in one press, and Outdent undoes it', () => {
+  const both = (flat: string, nested: string): void => {
+    assert.equal(show(run(indentItem, flat)), nested);
+    assert.equal(show(run(outdentItem, nested)), flat);
+  };
+  both('1. one\n2. two|', '1. one\n   2. two|');
+  both('9. a\n10. b\n11. c|', '9. a\n10. b\n    11. c|');
+  both('1. one\n- x|', '1. one\n   - x|');
+  both('1. one\n   - a\n   - b|', '1. one\n   - a\n     - b|');
+  both('1. one\n\n2. two|', '1. one\n\n   2. two|');
+  both('- a\n- b|', '- a\n  - b|');
+  both('1. one\n«2. two\n3. three»', '1. one\n   «2. two\n   3. three»'); // moved together
+  // Two spaces, as one press left it before: the next press completes it.
+  assert.equal(run(indentItem, '1. one\n  2. two|').doc, '1. one\n   2. two');
+  assert.equal(run(outdentItem, '1. one\n  2. two|').doc, '1. one\n2. two');
+  // Not next to a numbered list: the usual two spaces.
+  assert.equal(run(indentItem, '1. one|').doc, '  1. one');
+  assert.equal(run(indentItem, '1. one\n\ntext\n\n- a|').doc, '1. one\n\ntext\n\n  - a');
+  assert.equal(run(indentItem, 'text|').doc, '  text');
+  assert.equal(run(outdentItem, 'text|').doc, 'text');
 });
 
 // --- Inline toggles as a boolean operation on the styled text ----------------

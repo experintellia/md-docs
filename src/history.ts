@@ -65,6 +65,8 @@ export interface History {
    * edit the log holds but cannot apply yet is not reported missing.
    */
   chatStateVector(): Map<number, number>;
+  /** Whether the chat log holds every deletion that `update` makes. */
+  holdsDeletions(update: Uint8Array): boolean;
   onChange(cb: () => void): void;
   /**
    * A status update that edits no document: no info line, no summary, nothing in
@@ -454,6 +456,29 @@ export function setupHistory(real: typeof window.webxdc): History {
       const sv = new Map<number, number>();
       for (const [client, ranges] of held) if (ranges[0][0] === 0) sv.set(client, ranges[0][1]);
       return sv;
+    },
+    // ponytail: decodes the whole log each time; it is asked only after a merge
+    // repair (see merge-repair.ts), which is rare.
+    holdsDeletions: (update) => {
+      const missing = new Set<string>();
+      for (const [client, ranges] of Y.decodeUpdateV2(update).ds.clients) {
+        for (const { clock, len } of ranges) {
+          for (let i = 0; i < len; i++) missing.add(`${client}:${clock + i}`);
+        }
+      }
+      for (let r = records.length - 1; r >= 0 && missing.size > 0; r--) {
+        let deleted;
+        try {
+          deleted = Y.decodeUpdateV2(toUint8Array(records[r].blob)).ds;
+        } catch {
+          continue; // undecodable, as above
+        }
+        for (const id of missing) {
+          const [client, clock] = id.split(':').map(Number);
+          if (Y.isDeleted(deleted, Y.createID(client, clock))) missing.delete(id);
+        }
+      }
+      return missing.size === 0;
     },
     onChange: (cb) => { listeners.push(cb); },
     // Straight to the real sendUpdate, like resend: no t/author stamp, which

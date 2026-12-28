@@ -42,7 +42,9 @@ export class CheckboxWidget extends WidgetType {
       if (view.state.readOnly) return false; // read mode / history viewer
       const { checked, from, to } = shown.get(box)!;
       const focused = document.activeElement === box;
-      view.dispatch({ changes: { from, to, insert: checked ? '[ ]' : '[x]' } });
+      // Only the character in the brackets: when two people tick at once, both
+      // characters stay, and merge-repair.ts can tell them from the brackets.
+      view.dispatch({ changes: { from: from + 1, to: to - 1, insert: checked ? ' ' : 'x' } });
       // Redrawing its selection, CodeMirror takes focus from a box inside it;
       // a keyboard user is still on this one, which updateDOM kept.
       if (focused) box.focus();
