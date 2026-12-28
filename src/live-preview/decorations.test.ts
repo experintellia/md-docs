@@ -92,7 +92,7 @@ test('headings get md-h1 / md-h2 / md-h3 line classes and hide HeaderMark', () =
 test('a line of nothing but hidden markup is replaced, not hidden, so it keeps its height', () => {
   // CSS gives a line of only `display: none` text no line box: it would
   // collapse to nothing. CodeMirror draws a replaced range a line tall.
-  for (const line of ['#', '# ', '>', '****', '[](x)', '====']) {
+  for (const line of ['#', '# ', '>', '****', '====']) {
     const doc = `top\n${line}\nend`;
     const decos = decorate(doc, doc.length);
     const replaced = decos.filter((d) => d.from >= 4 && d.to <= 4 + line.length && d.from < d.to
@@ -1044,13 +1044,13 @@ test('a link title is hidden instead of leaking into the text', () => {
 });
 
 test('a reference link shows its text, not its label', () => {
-  const decos = decorate('[a][ref]\nbody', 10);
+  const decos = decorate('[a][ref]\nbody\n\n[Ref]: https://r.example', 10);
   assert.ok(
     hiddenMarkers(decos).some((d) => d.from === 3 && d.to === 8),
     'the `[ref]` label is hidden',
   );
   assert.equal(
-    tableWidget('x\n\n| a |\n|---|\n| [a][ref] |')!.spec.rows[0][0]
+    tableWidget('x\n\n| a |\n|---|\n| [a][ref] |\n\n[ref]: /r')!.spec.rows[0][0]
       .map((g) => g.text).join(''),
     'a',
   );
@@ -1082,13 +1082,13 @@ test('a definition line with a title is left intact, title included', () => {
 test('an image reference hides its label too', () => {
   // `![a][ref]` is the image form of `[a][ref]`; its LinkLabel hangs off an
   // Image, so a Link-only predicate left `a[ref]` on screen.
-  const decos = decorate('![a][ref]\nbody', 11);
+  const decos = decorate('![a][ref]\nbody\n\n[ref]: /r', 11);
   assert.ok(
     hiddenMarkers(decos).some((d) => d.from === 4 && d.to === 9),
     'the `[ref]` label is hidden inline',
   );
   assert.equal(
-    tableWidget('x\n\n| a |\n|---|\n| ![a][ref] |')!.spec.rows[0][0]
+    tableWidget('x\n\n| a |\n|---|\n| ![a][ref] |\n\n[ref]: /r')!.spec.rows[0][0]
       .map((g) => g.text).join(''),
     'a',
     'and in a table cell',
@@ -1258,4 +1258,68 @@ test('an inline footnote is muted, and its `^[` and `]` are hidden off the line'
   assert.ok(hiddenMarkers(off).some((d) => d.from === 2 && d.to === 4), '`^[` is hidden');
   assert.ok(hiddenMarkers(off).some((d) => d.from === 8 && d.to === 9), '`]` is hidden');
   assert.deepEqual(hiddenMarkers(decorate(doc, 1, [footnote])), [], 'shown on the line the cursor is on');
+});
+
+// What a line shows with the caret elsewhere: its text without the hidden part.
+function shown(doc: string, line: string): string {
+  const start = doc.indexOf(line);
+  const gone = new Set<number>();
+  for (const d of hiddenMarkers(decorate(doc, doc.length))) {
+    for (let i = d.from; i < d.to; i++) gone.add(i - start);
+  }
+  return [...line].filter((_, i) => !gone.has(i)).join('');
+}
+const cellText = (cell: string, rest = ''): string =>
+  tableWidget(`x\n\n| a |\n|---|\n| ${cell} |${rest}`)!.spec.rows[0][0].map((g) => g.text).join('').trim();
+
+test('square brackets are shown as typed unless they are a link', () => {
+  for (const line of ['matrix[i][j] = 3', 'Call [Anna] about [1]', '[a][] b', '![alt] x', '[www.a.com] x', '[]() x']) {
+    assert.equal(shown(`${line}\nend`, line), line);
+    assert.equal(cellText(line), line, 'and in a table');
+  }
+  const decos = decorate('matrix[i][j] = 3\nend', 20);
+  assert.equal(withClass(decos, 'md-link'), undefined, 'not styled as a link');
+  // Other markup inside the brackets is still markup.
+  assert.equal(shown('[**b**] x\nend', '[**b**] x'), '[b] x');
+  assert.equal(cellText('[**b**] x'), '[b] x');
+});
+
+test('a reference link opens its definition, whatever the case and spacing of the label', () => {
+  const defs = '\n\n[My  Docs]: <https://e.example/docs> "title"';
+  for (const line of ['[my docs]', '[my docs][]', '[text][MY DOCS]']) {
+    const link = decorate(line + defs, line.length + defs.length).find((d) => d.from === 0 && d.spec.class === 'md-link');
+    assert.equal(link?.spec.attributes?.['data-href'], 'https://e.example/docs', line);
+    assert.equal(shown(line + defs, line), line.startsWith('[text]') ? 'text' : 'my docs');
+  }
+  // Peers write the definitions too.
+  const bad = '[x]\n\n[x]: javascript:alert(1)';
+  assert.equal(dataHref(bad, bad.length), undefined);
+});
+
+test('a link or image with no text shows its address', () => {
+  assert.equal(shown('[](https://e.example "t") x\nend', '[](https://e.example "t") x').trim(), 'https://e.example  x');
+  assert.equal(dataHref('[](https://e.example)\nend', 24), 'https://e.example');
+  assert.equal(cellText('[](https://e.example)'), 'https://e.example');
+  assert.equal(shown('![](pic.png)\nend', '![](pic.png)'), 'pic.png');
+});
+
+test('text underlined with === or --- is a heading, except while the caret is on the underline', () => {
+  const doc = 'Title\nmore\n===\n\nSub\n---\nend';
+  const heads = (cursor: number, cls: string) => decorate(doc, cursor)
+    .filter((d) => d.spec.class === cls).map((d) => d.from);
+  assert.deepEqual(heads(doc.length, 'md-h1'), [0, 6]);
+  assert.deepEqual(heads(doc.length, 'md-h2'), [doc.indexOf('Sub')]);
+  assert.deepEqual(heads(0, 'md-h1'), [0, 6], 'the caret on the text');
+  assert.deepEqual(heads(12, 'md-h1'), [], 'the caret on the underline');
+});
+
+test('no styling runs over a line break', () => {
+  // CodeMirror garbles a word composed in a mark that does (see `styled`).
+  for (const text of ['**a\nb**', '*a\nb*', '==a\nb==', '==🔴a\nb==', '~~a\nb~~', '`a\nb`', '[a\nb](http://e.com)', '**a\n[b\nc](x)**']) {
+    for (const cursor of [0, 6]) {
+      for (const d of decorate(`x ${text} y\n\nend`, cursor, [highlight, footnote])) {
+        assert.ok(!`x ${text} y\n\nend`.slice(d.from, d.to).includes('\n'), `${JSON.stringify(text)}: ${d.from}-${d.to}`);
+      }
+    }
+  }
 });
