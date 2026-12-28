@@ -64,10 +64,26 @@ export function titleFromMarkdown(line: string): string {
     .replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '') // - / 1. list marker
     .replace(/^\s*>\s?/, '')               // > blockquote
     .replace(/^\s*\[[ xX]\]\s+/, '')       // [ ] checklist marker
-    .replace(/!?\[([^\]]+)\]\([^)]*\)/g, '$1') // [text](url) / ![alt](url) -> inner
-    .replace(/(\*\*|__|\*|_|`)(.+?)\1/g, '$2') // **b** *i* `c` -> inner text
-    .replace(/[*_`]/g, '')                 // stray/unpaired markers
+    // [text](url) / ![alt](url) -> inner; the URL may hold (balanced) parentheses
+    .replace(/!?\[([^\]]+)\]\((?:[^()]|\([^()]*\))*\)/g, '$1')
+    // Emphasis and code markers, paired or stray; but `_` inside a word is text.
+    .replace(/_+/g, (run, at: number, all: string) =>
+      /[\p{L}\p{N}]$/u.test(all.slice(Math.max(0, at - 2), at))
+        && /^[\p{L}\p{N}]/u.test(all.slice(at + run.length, at + run.length + 2)) ? run : '')
+    .replace(/[*`]/g, '')
     .trim();
+}
+
+/**
+ * The document title for the chat: the first line as plaintext, at most 60
+ * characters. Never half a surrogate pair, neither cut from an emoji nor already
+ * in the text: Delta Chat's core can't parse an update that holds one, so
+ * nothing would be saved to the chat while that line stands.
+ */
+function documentTitle(text: string): string {
+  const title = titleFromMarkdown(text.split('\n', 1)[0]) || 'Untitled';
+  // By code point, so the cut can't fall inside a pair; \p{Cs} is a lone half.
+  return [...title].slice(0, 60).join('').replace(/\p{Cs}/gu, '\ufffd');
 }
 
 /** How long other people's edits may be missing from the chat before we pass
@@ -105,8 +121,7 @@ export function createCollab(
   // the beforeunload listener below.
   // First line becomes the webxdc document title (shown in the chat), as
   // plaintext — markdown syntax would look like noise in the chat list.
-  const title = (): string =>
-    (titleFromMarkdown(ytext.toString().split('\n', 1)[0] || '') || 'Untitled').slice(0, 60);
+  const title = (): string => documentTitle(ytext.toString());
   // y-webxdc answers beforeunload by cancelling it and closing the window
   // itself 100ms later (a workaround for Delta Chat Desktop #3321, which
   // Desktop's own source now asks apps to drop). So any beforeunload closed the
