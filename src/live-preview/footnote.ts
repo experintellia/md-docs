@@ -140,7 +140,7 @@ export interface FootnoteIndex {
  * Number the footnotes as Obsidian's reading view does: by first reference,
  * named ones too, and `^[inline]` notes in the same sequence. A reference to a
  * label that is defined nowhere gets no number, and a definition nothing
- * refers to is not listed.
+ * refers to is not listed. Notes that only other notes refer to come last.
  *
  * ponytail: a walk of the whole tree per parse, as the table and math fields
  * already do per transaction.
@@ -185,6 +185,25 @@ export function footnoteIndex(state: EditorState): FootnoteIndex {
       if (ref.label !== null) numbers.set(ref.label, n);
     }
     numberAt.set(ref.from, n);
+  }
+  // Then the notes the listed notes refer to, and what those refer to: the list
+  // grows as it is read. The way back from one leads to where the text first
+  // refers to the note it was reached through, as the definitions are not drawn.
+  for (const { body, ref } of notes) {
+    body.cursor().iterate((n) => {
+      if (n.name !== 'FootnoteReference') return;
+      const label = n.node.getChild('FootnoteLabel');
+      const text = label && doc.sliceString(label.from, label.to);
+      const def = text === null ? undefined : defs.get(text);
+      if (text === null || !def) return;
+      let number = numbers.get(text);
+      if (number === undefined) {
+        number = notes.length + 1;
+        notes.push({ n: number, ref, body: def });
+        numbers.set(text, number);
+      }
+      numberAt.set(n.from, number);
+    });
   }
   return { defs, allDefs, numberAt, notes };
 }

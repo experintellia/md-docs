@@ -5,6 +5,25 @@ All notable changes to MD-Docs are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Changed
+- A link to a definition elsewhere in the document (`[text][label]` or `[label]`,
+  with a `[label]: url` line) opens it on a click.
+
+### Fixed
+- Typing with a keyboard that composes words, as phone keyboards do, after an
+  Enter inside bold, highlighted, linked or inline code text no longer repeats
+  letters and deletes the closing markup.
+- Square brackets that are no link, as in `matrix[i][j]` or `Call [Anna]`, are
+  shown as typed instead of disappearing.
+- A mouse click beside a link or other formatting no longer turns into a
+  selection that the next letter deletes: the source of the clicked line shows
+  once the button is let go.
+- A click or tap to the right of a line that ends in formatting puts the caret
+  after it, so that what is typed next is not bold or part of a footnote.
+- Text underlined with `===` or `---` is drawn as a heading.
+- A link or image with no text, `[](url)`, shows its address instead of nothing.
+- Read mode also lists the footnotes that only another footnote refers to.
+
 ## [0.6.2] - 2026-12-28
 
 ### Changed

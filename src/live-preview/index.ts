@@ -4,6 +4,8 @@ import { EditorView, keymap } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 import { footnoteListField, linkClickHandler, livePreviewPlugin, mathField, mermaidField, svgField, tableField } from './decorations.ts';
 import { footnoteField } from './footnote.ts';
+import { linkDefsField } from './link-refs.ts';
+import { heldReveal } from './reveal.ts';
 import { highlightMenu } from './highlight-menu.ts';
 
 // Highlight style for fenced-code-block contents (and other tagged tokens).
@@ -72,6 +74,8 @@ export function livePreview(): Extension {
     Prec.high(keymap.of([{ key: 'ArrowUp', run: intoBlock(false) }, { key: 'ArrowDown', run: intoBlock(true) }])),
     // The widget fields first, so a link's mark wraps the math inside it and a
     // tap on the formula can follow the link.
+    heldReveal,
+    linkDefsField,
     tableField,
     mathField,
     mermaidField,

@@ -12,6 +12,7 @@ import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { mathBlock } from './math.ts';
 import { highlight } from './highlight.ts';
 import { footnote } from './footnote.ts';
+import { linkDefsField } from './link-refs.ts';
 import {
   type BlockWidgets, blockFieldProbe, buildMath, buildMermaid, buildSvg, buildTables, mathField, mermaidField, svgField,
   tableField,
@@ -326,6 +327,18 @@ test('a widget in an ordered list, a quote or a list item, and an SVG over sever
     assert.equal(state.field(field).deco.size, 1, block);
     sameAsFresh(state, block);
   }
+});
+
+test('a table is built again when a definition elsewhere makes its brackets a link', () => {
+  let state = create('para\n\n| a |\n|---|\n| [x] |\n\ntail', [linkDefsField]);
+  const text = (): string => described(state.field(tableField).deco, state).join();
+  assert.match(text(), /"text":"\["/);
+  state = state.update({ changes: { from: state.doc.length, insert: '\n\n[x]: https://e.com' } }).state;
+  sameAsFresh(state, 'defined');
+  assert.match(text(), /https:\/\/e\.com/);
+  const before = state.field(linkDefsField);
+  state = state.update({ changes: { from: 0, insert: 'more ' } }).state;
+  assert.equal(state.field(linkDefsField), before, 'an edit elsewhere keeps the map');
 });
 
 test('a list the first parse stopped in is built again once the parser goes on', () => {

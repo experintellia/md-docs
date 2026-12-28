@@ -72,6 +72,16 @@ test('read mode: references become numbers, definitions leave, a list ends the d
   assert.equal(listed!.notes[0]!.ref, doc.indexOf('[^n]'), 'the way back is the first reference');
 });
 
+test('a note only another note refers to is listed too, after the others', () => {
+  const doc = 'see[^a] and ^[in place]\n\n[^a]: first[^b]\n[^b]: second[^c] and [^a]\n[^c]: third\n[^d]: unused\n\nend';
+  const s = state(doc, { readOnly: true });
+  const list = widgets(buildFootnoteList(s), s).find((w) => w instanceof FootnoteListWidget) as FootnoteListWidget;
+  assert.deepEqual(list.notes.map((note) => note.segments.map((seg) => seg.text).join('').replace(/^\D*:\s*/, '').trim()),
+    ['first3', 'in place', 'second4 and 1', 'third']);
+  // Back to the text, not to a definition, which read mode does not draw.
+  assert.deepEqual(list.notes.map((note) => note.ref), [3, 12, 3, 3]);
+});
+
 test('while editing there is no list, and the definition stays', () => {
   const s = state('see[^n]\n\n[^n]: note\n\nend');
   assert.equal(buildFootnoteList(s).size, 0);

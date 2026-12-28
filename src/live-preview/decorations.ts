@@ -1,5 +1,5 @@
 import { syntaxTree } from '@codemirror/language';
-import { type ChangeDesc, type EditorState, type Line, type Range, StateField, type Text } from '@codemirror/state';
+import { type ChangeDesc, type EditorState, type Line, type Range, StateField, type Text, type TransactionSpec } from '@codemirror/state';
 import {
   Decoration,
   type DecorationSet,
@@ -9,6 +9,8 @@ import {
 } from '@codemirror/view';
 import { footnotes } from './footnote.ts';
 import { HIGHLIGHT_COLORS } from './highlight.ts';
+import { type LinkDefs, type LinkInfo, linkDefs, linkInfo, sameLinkDefs } from './link-refs.ts';
+import { holdReveal, isHeld, revealSelection } from './reveal.ts';
 import { FootnoteListWidget, FootnoteRefWidget, followFootnote } from './widgets/footnote.ts';
 import { BulletWidget } from './widgets/bullet.ts';
 import { CheckboxWidget } from './widgets/checkbox.ts';
@@ -271,7 +273,7 @@ export type SyntaxNodeLike = ReturnType<ReturnType<typeof syntaxTree>['resolveIn
 // no editing to show the source for, and a link has to stay a link to be tapped.
 function rangeHasSelection(state: EditorState, from: number, to: number): boolean {
   if (state.readOnly) return false;
-  return state.selection.ranges.some((r) => r.from <= to && r.to >= from);
+  return revealSelection(state).ranges.some((r) => r.from <= to && r.to >= from);
 }
 
 // Which URL node is a link's *destination*? Not simply "a URL inside a Link":
@@ -297,6 +299,12 @@ function isReferenceLabel(node: SyntaxNodeLike): boolean {
   return parent === 'Link' || parent === 'Image';
 }
 
+// What the link or image a node is directly part of is, from the ones met so far.
+function linkAround(node: SyntaxNodeLike, links: Map<number, LinkInfo>): LinkInfo | undefined {
+  const parent = node.parent;
+  return parent && (parent.name === 'Link' || parent.name === 'Image') ? links.get(parent.from) : undefined;
+}
+
 // A link-reference definition (`[a]: url "title"`) has no rendered form, so it
 // is left readable as source — nothing inside one is decoration. Hiding by node
 // name alone ate the `:` (leaving `[a] url`) and then the title, each time
@@ -313,22 +321,28 @@ function inDefinition(node: SyntaxNodeLike): boolean {
 //
 // `numberAt` (read mode only) turns footnote references into their numbers.
 function cellSegments(
-  cell: SyntaxNodeLike, doc: Text, cls?: string, numberAt?: Map<number, number>,
+  cell: SyntaxNodeLike, doc: Text, defs: LinkDefs, cls?: string, numberAt?: Map<number, number>,
 ): Segment[] {
   const out: Segment[] = [];
+  const link = cell.name === 'Link' || cell.name === 'Image' ? linkInfo(cell, doc, defs) : null;
   let pos = cell.from;
   for (let child = cell.firstChild; child; child = child.nextSibling) {
     if (child.from > pos) out.push({ text: doc.sliceString(pos, child.from), cls });
     pos = child.to;
+    if (link?.plain && (child.name === 'LinkMark' || child.name === 'LinkLabel')) {
+      out.push({ text: doc.sliceString(child.from, child.to), cls });
+      continue;
+    }
     if (HIDDEN_MARKS.has(child.name) && !inDefinition(child)) continue;
     if (isReferenceLabel(child)) continue;
     if (child.name === 'URL') {
       const text = doc.sliceString(child.from, child.to);
-      if (child.parent?.name === 'Link' || child.parent?.name === 'Image') {
+      if (link && !link.plain) {
         // The destination is redundant with the link text we already emit, so
-        // it stays dropped; autolink-shaped link *text* is that text and has to
-        // survive. The enclosing Link supplies the href either way.
-        if (isLinkDestination(child, doc)) continue;
+        // it stays dropped, unless there is no text; autolink-shaped link
+        // *text* is that text and has to survive. The enclosing Link supplies
+        // the href either way.
+        if (isLinkDestination(child, doc) && !link.bare) continue;
         out.push({ text, cls });
         continue;
       }
@@ -347,7 +361,7 @@ function cellSegments(
     }
     if (child.name === 'Highlight') {
       const color = highlightColor(child, doc);
-      const inner = cellSegments(child, doc, highlightClass(color), numberAt);
+      const inner = cellSegments(child, doc, defs, highlightClass(color), numberAt);
       // The emoji is the start of the first segment, right after the hidden `==`.
       if (color && inner[0]) inner[0] = { ...inner[0], text: inner[0].text.slice(2) };
       out.push(...inner.filter((seg) => seg.text !== '' || seg.href !== undefined));
@@ -362,7 +376,7 @@ function cellSegments(
       } else if (label !== null) {
         out.push({ text: label, cls: 'md-footnote-ref', fn: { label, n } });
       } else {
-        out.push(...cellSegments(child, doc, 'md-footnote-inline'));
+        out.push(...cellSegments(child, doc, defs, 'md-footnote-inline'));
       }
       continue;
     }
@@ -373,8 +387,13 @@ function cellSegments(
       continue;
     }
     if (child.name === 'Link') {
-      const href = safeHref(linkDestination(child, doc) ?? '') ?? undefined;
-      const inner = cellSegments(child, doc, cls, numberAt);
+      const { plain, url } = linkInfo(child, doc, defs);
+      const inner = cellSegments(child, doc, defs, cls, numberAt);
+      if (plain) {
+        out.push(...inner);
+        continue;
+      }
+      const href = safeHref(url) ?? undefined;
       // Math in the link text is typeset, the text around it still the link.
       if (inner.some((seg) => seg.math)) {
         out.push(...inner.map((seg) => (seg.math ? seg : { text: seg.text, cls: 'md-link', href })));
@@ -383,7 +402,7 @@ function cellSegments(
       out.push({ text: inner.map((seg) => seg.text).join(''), cls: 'md-link', href });
       continue;
     }
-    out.push(...cellSegments(child, doc, INLINE_MARK_CLASS[child.name] ?? cls, numberAt));
+    out.push(...cellSegments(child, doc, defs, INLINE_MARK_CLASS[child.name] ?? cls, numberAt));
   }
   if (pos < cell.to) out.push({ text: doc.sliceString(pos, cell.to), cls });
   return out.filter((s) => s.text !== '' || s.href !== undefined);
@@ -393,12 +412,12 @@ function cellSegments(
 // there is content, so `| 1 |   | 3 |` would arrive as two cells and slide `3`
 // under the second column — silent, and invisible in a view that hides the
 // source. The pipes are the truth, so the cells are read between them.
-function rowCells(row: SyntaxNodeLike, doc: Text, numberAt?: Map<number, number>): Segment[][] {
+function rowCells(row: SyntaxNodeLike, doc: Text, defs: LinkDefs, numberAt?: Map<number, number>): Segment[][] {
   const cells: Segment[][] = [];
   let openedAt: number | null = null;
   for (let child = row.firstChild; child; child = child.nextSibling) {
     if (child.name === 'TableCell') {
-      cells.push(cellSegments(child, doc, undefined, numberAt));
+      cells.push(cellSegments(child, doc, defs, undefined, numberAt));
       openedAt = null;
       continue;
     }
@@ -431,23 +450,6 @@ function columnAlignment(row: string): TableSpec['align'] {
 function headingClass(name: string): string | null {
   const m = /^ATXHeading(\d)$/.exec(name);
   return m ? `md-h${m[1]}` : null;
-}
-
-// Pull the destination out of a `[text](url)` / `[text](url "title")` source.
-function linkDestination(link: SyntaxNodeLike, doc: Text): string | null {
-  // Direct children only: in `[![alt](img)](href)` the image's own URL is a
-  // grandchild, so it is skipped for free. Reading the first `](` out of the
-  // source text instead is what made a badge link resolve to its badge image.
-  for (let child = link.firstChild; child; child = child.nextSibling) {
-    if (child.name === 'URL' && isLinkDestination(child, doc)) {
-      const url = doc.sliceString(child.from, child.to);
-      // `[text](<url>)` — the angle brackets delimit the destination (the only
-      // way to write one containing spaces) and are not part of it. Left on,
-      // `<` is not a scheme, so safeHref rejected it and the link went dead.
-      return url.startsWith('<') && url.endsWith('>') ? url.slice(1, -1) : url;
-    }
-  }
-  return null;
 }
 
 // Turn a link destination into an href we are willing to hand to window.open,
@@ -492,6 +494,21 @@ export function buildDecorations(view: EditorView): DecorationSet {
   const hanging = new Map<number, SyntaxNodeLike>();
   const { state } = view;
   const doc = state.doc;
+  const defs = linkDefs(state);
+  // Each link and image met, by where it starts, for the parts inside it.
+  const links = new Map<number, LinkInfo>();
+  // Styling over text is cut at each line's end, not drawn as one mark across
+  // the break: after an Enter inside bold, CodeMirror 6.43 lost its place in
+  // such a mark as a phone keyboard started composing the next word, and wrote
+  // the word's letters into the document several times over.
+  const styled = (deco: Decoration, from: number, to: number): void => {
+    for (let pos = from; pos < to;) {
+      const line = doc.lineAt(pos);
+      const end = Math.min(to, line.to);
+      if (end > pos) ranges.push(deco.range(pos, end));
+      pos = line.to + 1;
+    }
+  };
 
   for (const { from, to } of view.visibleRanges) {
     syntaxTree(state).iterate({
@@ -503,11 +520,10 @@ export function buildDecorations(view: EditorView): DecorationSet {
         // edited.
         const linkMark = (destination: string): void => {
           const url = lineHasSelection(state, node.from) ? null : safeHref(destination);
-          ranges.push(
-            Decoration.mark({
-              class: 'md-link',
-              attributes: url ? { 'data-href': url } : undefined,
-            }).range(node.from, node.to),
+          styled(
+            Decoration.mark({ class: 'md-link', attributes: url ? { 'data-href': url } : undefined }),
+            node.from,
+            node.to,
           );
         };
 
@@ -526,6 +542,21 @@ export function buildDecorations(view: EditorView): DecorationSet {
         if (hClass) {
           const line = doc.lineAt(node.from);
           ranges.push(Decoration.line({ class: hClass }).range(line.from));
+          return;
+        }
+        // A heading underlined with `===` or `---`: every line above the
+        // underline. Not while the caret is on the underline, which may be the
+        // `-` of a list being started under a paragraph.
+        const setext = /^SetextHeading(\d)$/.exec(name);
+        if (setext) {
+          const underline = node.node.getChild('HeaderMark');
+          if (!underline || lineHasSelection(state, underline.from)) return;
+          const end = Math.min(to, doc.lineAt(underline.from).from - 1);
+          for (let pos = Math.max(from, node.from); pos <= end;) {
+            const line = doc.lineAt(pos);
+            ranges.push(Decoration.line({ class: `md-h${setext[1]}` }).range(line.from));
+            pos = line.to + 1;
+          }
           return;
         }
         // A drawn ```mermaid block is the mermaid field's: no copy button, and
@@ -677,7 +708,7 @@ export function buildDecorations(view: EditorView): DecorationSet {
         //     color, and is hidden with the marks, as the rest of the markup.
         if (name === 'Highlight') {
           const color = highlightColor(node, doc);
-          ranges.push(Decoration.mark({ class: highlightClass(color) }).range(node.from, node.to));
+          styled(Decoration.mark({ class: highlightClass(color) }), node.from, node.to);
           if (color && !lineHasSelection(state, node.from)) {
             ranges.push(hidden.range(node.from + 2, node.from + 4));
           }
@@ -698,16 +729,17 @@ export function buildDecorations(view: EditorView): DecorationSet {
         // --- Inline emphasis / code styling
         const inlineClass = INLINE_MARK_CLASS[name];
         if (inlineClass) {
-          ranges.push(
-            Decoration.mark({ class: inlineClass }).range(node.from, node.to),
-          );
+          styled(Decoration.mark({ class: inlineClass }), node.from, node.to);
           return;
         }
-        if (name === 'Link') {
+        if (name === 'Link' || name === 'Image') {
+          const link = linkInfo(node.node, doc, defs);
+          links.set(node.from, link);
+          if (link.plain || name === 'Image') return;
           // In preview (markers hidden) the link text becomes clickable via a
           // data-href the click handler below opens; while editing the line we
           // leave it as plain styled text so the raw `[text](url)` stays editable.
-          linkMark(linkDestination(node.node, doc) ?? '');
+          linkMark(link.url);
           return;
         }
         if (name === 'URL') {
@@ -715,13 +747,14 @@ export function buildDecorations(view: EditorView): DecorationSet {
           // destination — redundant with the shown text/alt, so hide it (raw on
           // the active line). A standalone URL (bare autolink or `<url>`) is
           // itself the visible link, so style it like a link instead of hiding.
-          const parent = node.node.parent?.name;
-          if (parent === 'Link' || parent === 'Image') {
-            // Only the destination is redundant. Autolink-shaped link text is
+          const link = linkAround(node.node, links);
+          if (link && !link.plain) {
+            // Only the destination is redundant, and only if there is a text to
+            // show for it. Autolink-shaped link text is
             // left alone: the enclosing Link already carries the class and the
             // data-href, so marking it again here would point a click at the
             // text instead of the real destination.
-            if (isLinkDestination(node.node, doc) && !lineHasSelection(state, node.from)) {
+            if (!link.bare && isLinkDestination(node.node, doc) && !lineHasSelection(state, node.from)) {
               ranges.push(hidden.range(node.from, node.to));
             }
             return;
@@ -761,6 +794,9 @@ export function buildDecorations(view: EditorView): DecorationSet {
           );
           return;
         }
+
+        // Brackets with no link behind them stay as typed.
+        if ((name === 'LinkMark' || name === 'LinkLabel') && linkAround(node.node, links)?.plain) return;
 
         if (isReferenceLabel(node.node)) {
           if (!lineHasSelection(state, node.from)) {
@@ -858,6 +894,7 @@ export function buildTables(state: EditorState): DecorationSet {
 
 function tableWidgets(state: EditorState, prev?: Prev): BlockWidgets {
   const doc = state.doc;
+  const defs = linkDefs(state);
   return eachBlock(state, NO_TABLE, prev, (top, ranges) => walk(top, (node) => {
     if (node.name !== 'Table') return;
 
@@ -879,7 +916,7 @@ function tableWidgets(state: EditorState, prev?: Prev): BlockWidgets {
       // Only real rows: inside a blockquote the parser hangs a QuoteMark on
       // the table for every line, and those are not rows.
       if (row.name !== 'TableHeader' && row.name !== 'TableRow') continue;
-      const cells = rowCells(row, doc, numberAt);
+      const cells = rowCells(row, doc, defs, numberAt);
       if (row.name === 'TableHeader') header = cells;
       else rows.push(cells);
     }
@@ -1067,13 +1104,14 @@ function walk(top: SyntaxNodeLike, enter: (node: { name: string; from: number; t
   }
 }
 
-// Has the tree or read mode changed? The tree because the parser only reaches
+// Has the tree, read mode or a held reveal changed? The tree because the parser only reaches
 // the first few thousand characters up front and finishes in the background,
 // on a transaction that carries neither a document change nor a selection —
 // without this a table or bold text further down stays raw until something else
-// touches the editor. Read mode because it changes what the selection reveals.
-function treeOrModeChanged(start: EditorState, state: EditorState): boolean {
-  return syntaxTree(state) !== syntaxTree(start) || state.readOnly !== start.readOnly;
+// touches the editor. The others because they change what the selection reveals.
+function drawnOtherwise(start: EditorState, state: EditorState): boolean {
+  return syntaxTree(state) !== syntaxTree(start) || state.readOnly !== start.readOnly
+    || revealSelection(state) !== revealSelection(start);
 }
 
 // A state field holding one kind of block widget, rebuilt by `build`.
@@ -1086,10 +1124,11 @@ function blockField(build: (state: EditorState, prev?: Prev) => BlockWidgets): S
   return StateField.define<BlockWidgets>({
     create: (state) => build(state),
     update: (value, tr) => (
-      tr.docChanged || tr.selection || treeOrModeChanged(tr.startState, tr.state)
-        // A new configuration can parse a block differently without moving it:
-        // keep nothing across one.
-        ? build(tr.state, tr.reconfigured ? undefined : { kept: value, changes: tr.changes })
+      tr.docChanged || tr.selection || drawnOtherwise(tr.startState, tr.state)
+        // A new configuration can parse a block differently without moving it,
+        // and a link definition turns brackets in a table elsewhere into a
+        // link: keep nothing across either.
+        ? build(tr.state, tr.reconfigured || !sameLinkDefs(linkDefs(tr.startState), linkDefs(tr.state)) ? undefined : { kept: value, changes: tr.changes })
         : value
     ),
     provide: (field) => EditorView.decorations.from(field, (value) => value.deco),
@@ -1107,6 +1146,7 @@ export const tableField = blockField(tableWidgets);
 export function buildFootnoteList(state: EditorState): DecorationSet {
   if (!state.readOnly) return Decoration.none;
   const { allDefs, notes, numberAt } = footnotes(state);
+  const defs = linkDefs(state);
   const doc = state.doc;
   const ranges: Range<Decoration>[] = [];
   for (const def of allDefs) {
@@ -1117,7 +1157,7 @@ export function buildFootnoteList(state: EditorState): DecorationSet {
     ranges.push(Decoration.replace({ block: true }).range(first.from, doc.lineAt(def.to).to));
   }
   if (notes.length) {
-    const listed = notes.map((note) => ({ n: note.n, ref: note.ref, segments: cellSegments(note.body, doc, undefined, numberAt) }));
+    const listed = notes.map((note) => ({ n: note.n, ref: note.ref, segments: cellSegments(note.body, doc, defs, undefined, numberAt) }));
     ranges.push(Decoration.widget({ widget: new FootnoteListWidget(listed), block: true, side: 1 }).range(doc.length));
   }
   return Decoration.set(ranges, true);
@@ -1126,7 +1166,7 @@ export function buildFootnoteList(state: EditorState): DecorationSet {
 export const footnoteListField = StateField.define<DecorationSet>({
   create: buildFootnoteList,
   update: (value, tr) => (
-    tr.docChanged || tr.selection || treeOrModeChanged(tr.startState, tr.state) ? buildFootnoteList(tr.state) : value
+    tr.docChanged || tr.selection || drawnOtherwise(tr.startState, tr.state) ? buildFootnoteList(tr.state) : value
   ),
   provide: (field) => EditorView.decorations.from(field),
 });
@@ -1278,24 +1318,81 @@ export const livePreviewPlugin = ViewPlugin.fromClass(
 
     touch: Touched | null = null;
 
+    // The pointer behind the next mousedown: a tap synthesizes one too.
+    private pointer = '';
+    private readonly view: EditorView;
+
     constructor(view: EditorView) {
+      this.view = view;
       this.decorations = buildDecorations(view);
       this.hidden = onlyHidden(this.decorations);
+      // On the window, so after CodeMirror's own, on the document.
+      window.addEventListener('mouseup', this.release);
+      window.addEventListener('mousemove', this.moved);
+      window.addEventListener('dragend', this.release);
+      window.addEventListener('blur', this.release);
+    }
+
+    destroy(): void {
+      window.removeEventListener('mouseup', this.release);
+      window.removeEventListener('mousemove', this.moved);
+      window.removeEventListener('dragend', this.release);
+      window.removeEventListener('blur', this.release);
     }
 
     update(update: ViewUpdate): void {
-      const before = this.hidden;
+      const before = this.decorations;
       if (
         update.docChanged ||
         update.viewportChanged ||
         update.selectionSet ||
-        treeOrModeChanged(update.startState, update.state)
+        drawnOtherwise(update.startState, update.state)
       ) {
         this.decorations = buildDecorations(update.view);
         this.hidden = onlyHidden(this.decorations);
       }
       if (update.selectionSet && !update.docChanged) this.afterTouch(update.view, before);
     }
+
+    pointerDown(event: PointerEvent): void {
+      this.pointer = event.pointerType;
+    }
+
+    // While the button is down, what was hidden stays hidden (see reveal.ts).
+    // Not for a finger: a tap puts the caret in one go, and holding its reveal
+    // back made WebKit put the caret back before the markup.
+    mouseDown(event: MouseEvent): void {
+      if (this.pointer !== 'mouse' || event.button !== 0 || this.view.state.readOnly) return;
+      this.view.dispatch({ effects: holdReveal.of(true) });
+    }
+
+    // The button may have been let go where no mouseup reached us.
+    private readonly moved = (event: MouseEvent): void => {
+      if (event.buttons === 0) this.release(event);
+    };
+
+    private readonly release = (event: Event): void => {
+      const { view } = this;
+      if (!isHeld(view.state)) return;
+      const spec: TransactionSpec = { effects: holdReveal.of(false) };
+      const sel = view.state.selection;
+      if (event.type === 'mouseup' && event instanceof MouseEvent && sel.ranges.length === 1) {
+        const { from, to, empty } = sel.main;
+        const run = hiddenEnd(view.state, this.decorations, from);
+        // A selection of nothing but hidden markup was a click: CodeMirror can
+        // read one place beside the markup as before it and then as after it,
+        // and what was typed next would delete the markup unseen.
+        if (empty ? run > from : run >= to) {
+          // A click to the right of a formatted word can land before its
+          // hidden closing markup, as a tap can.
+          const caret = view.coordsAtPos(from, -1);
+          const past = caret && event.clientX > caret.right && event.clientY >= caret.top && event.clientY <= caret.bottom;
+          const anchor = past ? pastHidden(view.state, this.decorations, from) : from;
+          if (!empty || anchor !== from) Object.assign(spec, { selection: { anchor }, userEvent: 'select.pointer' });
+        }
+      }
+      view.dispatch(spec);
+    };
 
     // A tap puts the browser's own caret, and beside hidden text that is
     // always on the hidden markup's left: a tap just right of a bold word put
@@ -1309,22 +1406,12 @@ export const livePreviewPlugin = ViewPlugin.fromClass(
       const sel = view.state.selection;
       if (sel.ranges.length > 1 || !sel.main.empty) return;
       const pos = sel.main.head;
-      // Only just after a word: past a space the caret is in the gap before
-      // a formatted word, or at the end of a row that wrapped before it.
-      if (pos === 0 || /\s/.test(view.state.doc.sliceString(pos - 1, pos))) return;
-      if (directionAt(view.state, view.state.doc.lineAt(pos)) === 'rtl') return;
-      // The run of hidden markup that starts at the caret, as it was drawn.
-      let end = -1;
-      before.between(pos, view.state.doc.lineAt(pos).to, (from, to) => {
-        if (from > (end < 0 ? pos : end)) return false;
-        end = Math.max(end, to);
-        return undefined;
-      });
+      const end = pastHidden(view.state, before, pos);
       if (end <= pos) return;
-      // Only the caret this touch put down, on either side of the hidden run,
-      // which are drawn at one place: a tap on a footnote reference moves it
+      // Only the caret this touch put down, on either side of the hidden run or
+      // in it, which are drawn at one place: a tap on a footnote reference moves it
       // elsewhere, on purpose.
-      if (touch.pos !== pos && touch.pos !== end) return;
+      if (touch.pos < pos || touch.pos > end) return;
       if (touch.x <= touch.caret) return;
       // Not from within this update. A peer's edit in between would move the
       // positions, so then leave the caret be.
@@ -1337,10 +1424,17 @@ export const livePreviewPlugin = ViewPlugin.fromClass(
   },
   {
     eventObservers: {
-      touchstart(this: { touch: Touched | null; hidden: DecorationSet }, event: TouchEvent, view: EditorView) {
+      pointerdown(event: PointerEvent) {
+        this.pointerDown(event);
+      },
+      // Before CodeMirror's handler, which selects at once.
+      mousedown(event: MouseEvent) {
+        this.mouseDown(event);
+      },
+      touchstart(event: TouchEvent, view: EditorView) {
         const t = event.touches[0];
-        // Nothing hidden in view, nothing to correct: no layout read.
-        this.touch = t && event.touches.length === 1 && this.hidden.size
+        // Nothing drawn differently in view, nothing to correct: no layout read.
+        this.touch = t && event.touches.length === 1 && this.decorations.size
           ? caretAt(view, t.clientX, t.clientY)
           : null;
       },
@@ -1353,6 +1447,31 @@ export const livePreviewPlugin = ViewPlugin.fromClass(
   },
 );
 
+// Where the hidden markup that `pos` stands before or in ends, as drawn by
+// `drawn`: `pos` itself if there is none.
+function hiddenEnd(state: EditorState, drawn: DecorationSet, pos: number): number {
+  let end = pos;
+  const lineEnd = state.doc.lineAt(pos).to;
+  // Not `between`, which does not go in order.
+  for (const at = drawn.iter(pos); at.value && at.from <= Math.min(end, lineEnd); at.next()) {
+    if (at.value === hidden || at.value === replaced) end = Math.max(end, at.to);
+  }
+  return end;
+}
+
+// Where a caret put down at `pos` by a press to its right belongs: past the
+// hidden markup there, if it is a word's closing markup.
+function pastHidden(state: EditorState, drawn: DecorationSet, pos: number): number {
+  const end = hiddenEnd(state, drawn, pos);
+  const line = state.doc.lineAt(pos);
+  if (end === pos || directionAt(state, line) === 'rtl') return pos;
+  // Only just after a word: past a space the caret is in the gap before a
+  // formatted word, or at the end of a row that wrapped before it. Not so if
+  // nothing is drawn after the markup.
+  if (end < line.to && (pos === line.from || /\s/.test(state.doc.sliceString(pos - 1, pos)))) return pos;
+  return end;
+}
+
 // Hidden markup is a class, except at a line's ends. CodeMirror's ArrowUp and
 // ArrowDown ask for the coordinates of a line's first and last position to tell
 // its text from padding, and there are none beside `display: none` text: the
@@ -1364,13 +1483,14 @@ export const livePreviewPlugin = ViewPlugin.fromClass(
 //
 // The same holds for a selection's ends in read mode, which keeps the markup
 // hidden under the selection: the selection is drawn from those coordinates
-// too, and was drawn nowhere, or over the whole page.
+// too, and was drawn nowhere, or over the whole page. And while a mouse button
+// is down, which holds back the markup's reveal (see reveal.ts).
 //
 // A hidden range that runs over a line break (a link title may) is cut at it
 // first: a replaced range must not hold one.
 function replaceAtLineEnds(ranges: Range<Decoration>[], state: EditorState): Range<Decoration>[] {
   const doc = state.doc;
-  const ends = state.readOnly ? state.selection.ranges.flatMap((r) => [r.from, r.to]) : [];
+  const ends = state.readOnly || isHeld(state) ? state.selection.ranges.flatMap((r) => [r.from, r.to]) : [];
   const out: Range<Decoration>[] = [];
   // Hidden pieces, each within one line, by the line's start.
   const byLine = new Map<number, Range<Decoration>[]>();
@@ -1424,18 +1544,19 @@ function caretAt(view: EditorView, x: number, y: number): Touched | null {
     const range = doc.caretRangeFromPoint?.(x, y);
     if (range) ({ startContainer: node, startOffset: offset } = range);
   }
-  if (!node || !view.contentDOM.contains(node) || node.nodeType !== Node.TEXT_NODE) return null;
-  // A character beside the caret, measured: a collapsed range has no box in
-  // every engine. The one before it, or at a text's start the one after.
-  const text = node as globalThis.Text;
+  if (!node || !view.contentDOM.contains(node)) return null;
+  // What is beside the caret, measured: a collapsed range has no box in every
+  // engine. The character or element before it, or at the start the one after.
+  // The caret is in an element, not a text, beside a line's replaced markup.
+  const length = node.nodeType === Node.TEXT_NODE ? (node as globalThis.Text).length : node.childNodes.length;
   const before = offset > 0;
-  if (!before && !text.length) return null;
+  if (!before && !length) return null;
   const range = document.createRange();
-  range.setStart(text, before ? offset - 1 : offset);
-  range.setEnd(text, before ? offset : offset + 1);
+  range.setStart(node, before ? offset - 1 : offset);
+  range.setEnd(node, before ? offset : offset + 1);
   const rect = range.getBoundingClientRect();
   if (!rect.width && !rect.height) return null;
-  return { x, at: Date.now(), pos: view.posAtDOM(text, offset), caret: before ? rect.right : rect.left };
+  return { x, at: Date.now(), pos: view.posAtDOM(node, offset), caret: before ? rect.right : rect.left };
 }
 
 function onlyHidden(set: DecorationSet): DecorationSet {
