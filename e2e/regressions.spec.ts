@@ -403,3 +403,65 @@ test('buttons are at least 44 px, and the empty page says the document is shared
   await press(page.locator('#history-overlay [data-act="restore"]'), isMobile);
   await bigEnough('#confirm-overlay button');
 });
+
+test('the restore dialog is a card, not a full screen like the help', async ({ page, isMobile }) => {
+  // 0.6.1: the rule that makes the help full screen on a phone matched every
+  // .help-card, and stretched the dialog to the whole height with it.
+  await open(page);
+  await write(page, 'one');
+  await page.reload();
+  const more = page.getByRole('button', { name: 'More' });
+  if (await more.isVisible()) await press(more, isMobile);
+  await press(page.getByRole('button', { name: 'Document history' }), isMobile);
+  await press(page.locator('.hist-row').first(), isMobile);
+  await press(page.locator('#history-overlay [data-act="restore"]'), isMobile);
+  const card = (await page.locator('.confirm-card').boundingBox())!;
+  const screen = page.viewportSize()!;
+  expect(card.height).toBeLessThan(screen.height / 2);
+  expect(card.width).toBeLessThan(screen.width);
+});
+
+test('a finger hits a task checkbox 44 px wide and the whole row high, without covering the text', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'touch layout');
+  await open(page);
+  await write(page, '- [ ] one\n- [ ] two\n- [ ] three\n1. [ ] four\n  - [ ] five\n- [ ] שלום\n\nend');
+  const areas = await page.locator('.md-task-checkbox').evaluateAll((boxes) => boxes.map((box) => {
+    const b = box.getBoundingClientRect();
+    const x = b.x + b.width / 2;
+    const y = b.y + b.height / 2;
+    const hit = (px: number, py: number): boolean => document.elementFromPoint(px, py) === box;
+    const reach = (dx: number, dy: number): number => {
+      let n = 0;
+      while (hit(x + dx * (n + 0.5), y + dy * (n + 0.5))) n += 0.5;
+      return n;
+    };
+    // The task's text: the last text node on the line.
+    const line = box.closest('.cm-line')!;
+    const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+    let text: Text | null = null;
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) if (n.textContent!.trim()) text = n as Text;
+    const range = document.createRange();
+    const at = text!.data.search(/\S/);
+    range.setStart(text!, at);
+    range.setEnd(text!, at + 1);
+    const c = range.getBoundingClientRect();
+    return {
+      width: reach(-1, 0) + reach(1, 0),
+      height: reach(0, -1) + reach(0, 1),
+      row: line.getBoundingClientRect().height,
+      onText: hit(c.x + 1, c.y + c.height / 2) || hit(c.right - 1, c.y + c.height / 2),
+    };
+  }));
+  expect(areas).toHaveLength(6);
+  for (const area of areas) {
+    expect(area.width, JSON.stringify(areas)).toBeGreaterThanOrEqual(43);
+    expect(area.height, JSON.stringify(areas)).toBeGreaterThanOrEqual(area.row - 1.5);
+    expect(area.onText, JSON.stringify(areas)).toBe(false);
+  }
+  // A tap beside the box, in its row, ticks it and no other.
+  const second = page.locator('.md-task-checkbox').nth(1);
+  const b = (await second.boundingBox())!;
+  await page.touchscreen.tap(b.x - 8, b.y + b.height / 2);
+  await expect(second).toBeChecked();
+  await expect(page.locator('.md-task-checkbox:checked')).toHaveCount(1);
+});

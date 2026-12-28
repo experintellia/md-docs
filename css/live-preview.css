@@ -406,6 +406,17 @@ html.dark {
 /* Touch (mobile): bump the checkbox a bit more — it reads small on iOS. */
 @media (pointer: coarse) {
   .md-task-checkbox { font-size: 1.35em; }
+  /* What a finger can hit: 44px wide and as high as the row (rows are too close
+     for more: the areas would overlap). It ends where the gap after the box
+     does and grows the other way, so a tap on the text still puts the caret
+     there. */
+  .md-task-checkbox::before {
+    content: '';
+    position: absolute;
+    inset-block: -0.12em;
+    inset-inline-end: calc(-0.4em - 1.5px);
+    inline-size: 44px;
+  }
 }
 
 /* The wrapper places the table's box; the table itself only mirrors what is
