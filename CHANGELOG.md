@@ -5,6 +5,8 @@ All notable changes to MD-Docs are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-27
+
 ### Changed
 - Buttons are at least 44 px in both directions: the toolbar's, the rows of the
   ⋮ menu, and those of the history screen and its restore dialog. On a phone the
