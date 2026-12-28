@@ -5,6 +5,8 @@ All notable changes to MD-Docs are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-28
+
 ### Changed
 - On touch, a task's checkbox can be hit over 44 px in width and the full height
   of its row. It looks the same.
