@@ -156,12 +156,43 @@ test('two people pressing Enter in a numbered list leave whole numbers', () => {
   });
 });
 
-test('numbers of two digits, and several Enters against one', () => {
+test('Enter while someone else edits the start of a line in the list keeps every number', () => {
+  bothOrders('1. a\n2. b\n3. c', (alice, ben) => {
+    alice.enter('a');
+    ben.type(ben.text().indexOf('3. c'), '  '); // Tab
+    ben.type(ben.text().indexOf('2. b'), '2. x\n');
+    sync(alice, ben);
+    assert.equal(alice.text(), '1. a\n2. \n2. x\n3. b\n  4. c');
+  });
+});
+
+test('undoing an Enter that won brings back every digit', () => {
+  bothOrders('9. a\n1. b', (alice, ben) => {
+    alice.type(6, '0'); // `10.` in two Yjs items
+    sync(alice, ben);
+    alice.enter('a');
+    ben.enter('a');
+    sync(alice, ben);
+    assert.match(alice.text(), /\n11\. b$/);
+    const winner = alice.ydoc.clientID < ben.ydoc.clientID ? alice : ben;
+    winner.undoManager.undo();
+    assert.match(winner.text(), /\n10\. b$/);
+  });
+  bothOrders('9. a\n1. b', (alice, ben) => {
+    alice.type(6, '0');
+    sync(alice, ben);
+    alice.enter('a');
+    ben.enter('a');
+    sync(alice, ben);
+    const loser = alice.ydoc.clientID < ben.ydoc.clientID ? ben : alice;
+    loser.undoManager.undo();
+    assert.match(loser.text(), /\n11\. b$/); // the winner's Enter still stands
+  });
+});
+
+test('one Enter against one leaves two-digit numbers whole', () => {
   bothOrders('8. a\n9. b\n10. c\n11. d', (alice, ben) => {
     alice.enter('a');
-    alice.enter('9. ');
-    alice.type(alice.text().indexOf('9. ') + 3, 'new');
-    alice.enter('new');
     ben.enter('b');
     sync(alice, ben);
     for (const line of alice.text().split('\n').filter((l) => /[abcd]$/.test(l))) {

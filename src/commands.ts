@@ -12,7 +12,7 @@ import type { SyntaxNode, Tree } from '@lezer/common';
 import type { Command, EditorView, KeyBinding } from '@codemirror/view';
 import { insertNewlineContinueMarkupCommand, deleteMarkupBackward } from '@codemirror/lang-markdown';
 import { HIGHLIGHT_COLORS } from './live-preview/highlight.ts';
-import { replaceMarkers } from './replace-markers.ts';
+import { dispatchTicks } from './dispatch-ticks.ts';
 
 type RangeChange = { changes: ChangeSpec; range: SelectionRange };
 interface Span { from: number; to: number }
@@ -546,7 +546,7 @@ function selectedBlocks(state: EditorState): Block[] {
 function changeBlocks(view: EditorView, changes: ChangeSpec[]): boolean {
   if (changes.length) {
     const set = view.state.changes(changes);
-    replaceMarkers(view, { changes: set, selection: view.state.selection.map(set, 1) });
+    dispatchTicks(view, { changes: set, selection: view.state.selection.map(set, 1) });
   }
   return true;
 }
@@ -665,6 +665,7 @@ const moveItem = (into: boolean, usual: Command): Command => (view) => {
   const last = lines[lines.length - 1];
   for (let n = last.number + 1; n <= state.doc.lines; n++) {
     const line = state.doc.line(n);
+    if (depth(line) < 0) continue;
     if (depth(line) <= depth(last)) break;
     lines.push(line);
   }
@@ -715,7 +716,7 @@ export const insertNewlineContinueMarkup: Command = (view) => {
     if (!onlyMarkup(state, fromA, toA)) safe = false;
   });
   if (!safe) return false;
-  replaceMarkers(view, { changes: tr.changes, selection: tr.newSelection, scrollIntoView: true, userEvent: 'input' });
+  view.dispatch(tr);
   return true;
 };
 

@@ -12,8 +12,9 @@ import * as Y from 'yjs';
  * `[xx]` and `44.` can also be typed on purpose, or stand there for a moment
  * while someone edits a marker by hand. So the text alone decides nothing. A
  * character goes only if the Yjs items prove that its author had not seen the
- * one before it, nor the other way round; where they leave that open, the text
- * stays as it is, doubled or not.
+ * one before it, nor the other way round. Where they leave that open, the text
+ * stays as it is, doubled or not: so a number still can be doubled when both
+ * pressed Enter several times without hearing from each other.
  *
  * What goes depends on the document alone, not on how or when it arrived, and
  * is always the later of two characters whose order is the same everywhere. So
@@ -94,7 +95,7 @@ function losersOf(pieces: Piece[]): Piece[] {
   // after k, had not seen k if it was put to the right of something before k.
   const unaware = (t: number, k: number): boolean => at(pieces[t].item.origin, -1) < k;
   // And k had not seen t if it was put to the left of something after t; or
-  // to the left of one that had not, which it then replaced (replace-markers.ts).
+  // to the left of one that had not, which it then replaced (dispatch-ticks.ts).
   const replacedWithout = (k: number, t: number): boolean => {
     let right = k;
     while (right < t) right = at(pieces[right].item.rightOrigin, Infinity);
@@ -113,9 +114,9 @@ function losersOf(pieces: Piece[]): Piece[] {
 export function setupMergeRepair(ytext: Y.Text, undoManager: Y.UndoManager): MergeRepair {
   const ydoc = ytext.doc!;
   let started = false;
-  // What this session has seen lose, by key, with the character it had
-  // replaced. For undo (below).
-  const lost = new Map<string, Y.ID | null>();
+  // For undo (below): what this session has seen lose, and the characters next
+  // to it when it was written, one of which it had replaced.
+  const lost = new Map<string, Y.ID>();
 
   const indexOf = (id: Y.ID): number | null =>
     Y.createAbsolutePositionFromRelativePosition(
@@ -162,8 +163,8 @@ export function setupMergeRepair(ytext: Y.Text, undoManager: Y.UndoManager): Mer
       for (const piece of losers) {
         for (const id of idsOf(piece)) {
           ids.set(key(id), id);
-          lost.set(key(id), piece.item.rightOrigin);
         }
+        for (const id of [...idsOf(piece), piece.item.origin, piece.item.rightOrigin]) if (id) lost.set(key(id), id);
       }
     }
     remove(ids, true);
@@ -172,21 +173,22 @@ export function setupMergeRepair(ytext: Y.Text, undoManager: Y.UndoManager): Mer
   // Undoing our edit after it lost brings back the character it had replaced,
   // next to the one that won: `[x ]`. Redo brings back the loser itself. Either
   // goes again. Nothing else does: every other undo restores what stood there.
-  const dropRestored = (items: Iterable<Y.Item>): void => {
+  const dropRestored = (items: Y.Item[]): void => {
     if (lost.size === 0) return;
-    const replaced = new Set([...lost.values()].filter((id) => id !== null).map(key));
     const ids = new Map<string, Y.ID>();
+    const restored = new Set(items);
     for (const item of items) {
       const marker = markerOf(item);
-      if (!marker) continue;
+      if (!marker || ids.has(key(item.id))) continue;
       const pieces = markerAround(item, marker);
-      const source = pieces.find((p) => p.item.redone && key(p.item.redone) === key(item.id))?.item;
-      if (!source || !(lost.has(key(source.id)) || replaced.has(key(source.id)))) continue;
-      if (!pieces.some((p) => p.alive && p.item !== item) || !isMarker(pieces, marker)) continue;
-      for (const id of idsOf({ item, from: 0, to: item.length, alive: true })) {
+      const source = pieces.find((p) => p.item.redone && key(p.item.redone) === key(item.id));
+      if (!source || !idsOf(source).some((id) => lost.has(key(id)))) continue;
+      if (!pieces.some((p) => p.alive && !restored.has(p.item)) || !isMarker(pieces, marker)) continue;
+      // All of it: a number can come back in several items.
+      for (const id of pieces.filter((p) => p.alive && restored.has(p.item)).flatMap(idsOf)) {
         ids.set(key(id), id);
         // A copy that comes back again by redo or undo goes as well.
-        lost.set(key(id), source.id);
+        lost.set(key(id), id);
       }
     }
     remove(ids, false);

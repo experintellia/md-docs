@@ -268,6 +268,7 @@ test('Indent nests under a numbered item in one press, and Outdent undoes it', (
   both('1. one\n   - a|', '1. one\n     - a|');
   // What is nested under the item goes along.
   both('10. one\n- a|\n  - c\n\nend', '10. one\n    - a|\n      - c\n\nend');
+  both('1. a\n2. b|\n\n   - c\n\n   more\n\nend', '1. a\n   2. b|\n\n      - c\n\n      more\n\nend');
   // Tabs are left to CodeMirror, all lines alike.
   assert.equal(run(indentItem, '1. one\n«- a\n\t- b»').doc, '1. one\n  - a\n  \t- b');
   // Two spaces, as one press left it before: the next press completes it.
