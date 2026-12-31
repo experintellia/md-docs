@@ -239,6 +239,65 @@ test('a number typed by hand after a repair is left alone', () => {
   });
 });
 
+test('nor when someone opens the app after it', () => {
+  bothOrders('1. one\n2. two\n3. [ ] three', (alice, ben) => {
+    alice.enter('one');
+    ben.enter('one');
+    alice.tick('three');
+    ben.tick('three');
+    const log: Uint8Array[] = [Y.encodeStateAsUpdateV2(alice.ydoc), Y.encodeStateAsUpdateV2(ben.ydoc)];
+    sync(alice, ben);
+    const seen = ben.sent.length;
+    ben.type(ben.text().indexOf('4. [') + 1, '0');
+    ben.type(ben.text().indexOf('] three'), 'x');
+    log.push(...ben.sent.slice(seen));
+    sync(alice, ben);
+    assert.match(ben.text(), /\n40\. \[xx\] three$/);
+    assert.equal(join(3, ben.ydoc).text(), ben.text(), 'from the full state');
+    const replay = new Y.Doc();
+    for (const u of log) Y.applyUpdateV2(replay, u);
+    assert.equal(join(4, replay).text(), ben.text(), 'from a log without the repair');
+  });
+});
+
+test('undo and redo of one person alone are untouched', () => {
+  const base = new Y.Doc();
+  base.getText('codemirror').insert(0, '- [ ] Milk');
+  const ann = join(1, base);
+  const states = [ann.text()];
+  const edit = (at: number, text: string, cut = 0): void => {
+    ann.type(at, text, cut);
+    states.push(ann.text());
+  };
+  edit(4, 'x');
+  edit(3, '', 1);
+  edit(3, 'x');
+  edit(0, '', 11);
+  for (const want of states.slice(0, -1).reverse()) {
+    ann.undoManager.undo();
+    assert.equal(ann.text(), want);
+  }
+  for (const want of states.slice(1)) {
+    ann.undoManager.redo();
+    assert.equal(ann.text(), want);
+  }
+});
+
+test('ticking is one undo step and one update', () => {
+  const base = new Y.Doc();
+  base.getText('codemirror').insert(0, '1. a\n2. [ ] Milk');
+  const ann = join(1, base);
+  ann.tick();
+  ann.enter('a');
+  assert.equal(ann.text(), '1. a\n2. \n3. [x] Milk');
+  assert.equal(ann.view.state.selection.main.head, 8);
+  assert.equal(ann.sent.length, 2);
+  ann.undoManager.undo();
+  assert.equal(ann.text(), '1. a\n2. [x] Milk');
+  ann.undoManager.undo();
+  assert.equal(ann.text(), '1. a\n2. [ ] Milk');
+});
+
 test('text that is no list marker is left alone', () => {
   for (const doc of ['call 5 now', 'a [ ] b', '- see [ ](x)', '3.5 km']) {
     bothOrders(doc, (alice, ben) => {

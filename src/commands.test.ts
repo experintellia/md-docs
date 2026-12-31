@@ -209,6 +209,30 @@ test('Checklist, Bullet and Heading change every selected line', () => {
   assert.equal(run(toggleBullet, '«- a\n- b»').doc, 'a\nb');
 });
 
+test('a selection leaves code, tables and rules as they are', () => {
+  const code = '```sh\n# install\n```';
+  const table = '| a |\n|---|\n| 1 |';
+  const all = (cmd: Command): string => run(cmd, `«Run:\n${code}\n\n${table}\n\n---\n\nend»`).doc;
+  assert.equal(all(cycleHeading), `# Run:\n${code}\n\n${table}\n\n---\n\n# end`);
+  assert.equal(all(toggleChecklist), `- [ ] Run:\n${code}\n\n${table}\n\n---\n\n- [ ] end`);
+});
+
+test('a selection of blank lines works like the caret', () => {
+  assert.equal(run(toggleChecklist, 'x\n«  »\ny').doc, 'x\n  - [ ] \ny');
+  assert.equal(run(toggleBullet, '«\n»').doc, '\n- ');
+});
+
+test('a heading indented as far as code loses the indentation', () => {
+  assert.equal(show(run(cycleHeading, '    hi|')), '# hi|');
+  assert.equal(run(cycleHeading, '\thi|').doc, '# hi');
+  assert.equal(run(cycleHeading, '  hi|').doc, '  # hi');
+});
+
+test('Checklist sees a box after more than one space', () => {
+  assert.equal(run(toggleChecklist, '1.  [ ] one|').doc, '1.  [x] one');
+  assert.equal(run(toggleBullet, '-   [ ] one|').doc, '-   one');
+});
+
 test('in a quote or callout the marker goes after the >', () => {
   assert.equal(show(run(toggleChecklist, '> milk|')), '> - [ ] milk|');
   assert.equal(run(toggleChecklist, '> - [ ] milk|').doc, '> - [x] milk');
@@ -240,6 +264,12 @@ test('Indent nests under a numbered item in one press, and Outdent undoes it', (
   both('1. one\n\n2. two|', '1. one\n\n   2. two|');
   both('- a\n- b|', '- a\n  - b|');
   both('1. one\n«2. two\n3. three»', '1. one\n   «2. two\n   3. three»'); // moved together
+  // Deeper than the number's own nesting: one level at a time.
+  both('1. one\n   - a|', '1. one\n     - a|');
+  // What is nested under the item goes along.
+  both('10. one\n- a|\n  - c\n\nend', '10. one\n    - a|\n      - c\n\nend');
+  // Tabs are left to CodeMirror, all lines alike.
+  assert.equal(run(indentItem, '1. one\n«- a\n\t- b»').doc, '1. one\n  - a\n  \t- b');
   // Two spaces, as one press left it before: the next press completes it.
   assert.equal(run(indentItem, '1. one\n  2. two|').doc, '1. one\n   2. two');
   assert.equal(run(outdentItem, '1. one\n  2. two|').doc, '1. one\n2. two');

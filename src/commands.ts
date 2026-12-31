@@ -2,15 +2,17 @@ import {
   EditorSelection,
   type ChangeSpec,
   type EditorState,
+  type Line,
   type SelectionRange,
   type Transaction,
 } from '@codemirror/state';
 import { indentLess, indentMore, moveLineDown, moveLineUp } from '@codemirror/commands';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
-import type { SyntaxNode } from '@lezer/common';
+import type { SyntaxNode, Tree } from '@lezer/common';
 import type { Command, EditorView, KeyBinding } from '@codemirror/view';
 import { insertNewlineContinueMarkupCommand, deleteMarkupBackward } from '@codemirror/lang-markdown';
 import { HIGHLIGHT_COLORS } from './live-preview/highlight.ts';
+import { replaceMarkers } from './replace-markers.ts';
 
 type RangeChange = { changes: ChangeSpec; range: SelectionRange };
 interface Span { from: number; to: number }
@@ -495,14 +497,29 @@ interface Block {
   box: string;
 }
 
+/** Blocks whose lines are no paragraphs or items: a marker in front of them
+ *  breaks the block, or is lost among its text (`# ` in a shell script). */
+const OPAQUE = new Set([
+  'FencedCode', 'CodeBlock', 'MathBlock', 'HTMLBlock', 'CommentBlock', 'Table', 'HorizontalRule', 'LinkReference',
+]);
+function isOpaque(tree: Tree, pos: number): boolean {
+  for (let n: SyntaxNode | null = tree.resolveInner(pos, 1); n; n = n.parent) if (OPAQUE.has(n.name)) return true;
+  return false;
+}
+
 /**
  * The lines the block commands change: all the selection touches, except blank
- * ones between others, and a callout's `> [!note]` line, which any marker in
- * front of it would turn back into a plain quote.
+ * ones between others, code, tables and the like among several, and a
+ * callout's `> [!note]` line, which any marker in front of it would turn back
+ * into a plain quote.
  */
 function selectedBlocks(state: EditorState): Block[] {
   const blocks: Block[] = [];
-  const { from, to } = state.selection.main;
+  let { from, to } = state.selection.main;
+  // Nothing but blank lines: the caret's own then, as with no selection.
+  if (!/\S/.test(state.sliceDoc(state.doc.lineAt(from).from, state.doc.lineAt(to).to))) from = to = state.selection.main.head;
+  const several = state.doc.lineAt(from).number < state.doc.lineAt(to).number;
+  const tree = several ? ensureSyntaxTree(state, to, 500) : null;
   for (let pos = from; pos <= to;) {
     const line = state.doc.lineAt(pos);
     pos = line.to + 1;
@@ -512,7 +529,8 @@ function selectedBlocks(state: EditorState): Block[] {
     const text = line.text.slice(lead.length);
     if (lead.includes('>') && /^\[![^\]]+\]/.test(text)) continue;
     if (!text && from < to) continue;
-    const marker = /^(?:[-*+]|\d{1,9}[.)])[ \t]/.exec(text)?.[0] ?? '';
+    if (tree && isOpaque(tree, line.from + lead.length)) continue;
+    const marker = /^(?:[-*+]|\d{1,9}[.)])(?:[ \t]{1,4}(?=\[[ xX]\](?:[ \t]|$))|[ \t])/.exec(text)?.[0] ?? '';
     // `(?=[ \t]|$)`, not a literal space: an empty task item sits at the end of
     // the line (`- [ ]`) with no trailing space, and matching only the spaced
     // form inserted a second checkbox instead of ticking the first. A tab after
@@ -528,7 +546,7 @@ function selectedBlocks(state: EditorState): Block[] {
 function changeBlocks(view: EditorView, changes: ChangeSpec[]): boolean {
   if (changes.length) {
     const set = view.state.changes(changes);
-    view.dispatch({ changes: set, selection: view.state.selection.map(set, 1) });
+    replaceMarkers(view, { changes: set, selection: view.state.selection.map(set, 1) });
   }
   return true;
 }
@@ -536,12 +554,20 @@ function changeBlocks(view: EditorView, changes: ChangeSpec[]): boolean {
 /** Cycle the heading level: none -> H1 -> H2 -> H3 -> none. Several lines all
  *  get the level that comes after the first one's. */
 export const cycleHeading: Command = (view) => {
-  const blocks = selectedBlocks(view.state)
-    .map(({ start, text }) => ({ start, mark: /^#{1,6}\s/.exec(text)?.[0] ?? '' }));
+  const { doc } = view.state;
+  const blocks = selectedBlocks(view.state).map(({ start, text }) => {
+    const mark = /^#{1,6}\s/.exec(text)?.[0] ?? '';
+    // Indented four columns or more, a `#` is code. A heading has no use for
+    // the indentation, so it goes.
+    const indent = /^(?: {4,}| *\t)[ \t]*$/.exec(doc.sliceString(doc.lineAt(start).from, start))?.[0].length ?? 0;
+    return { start: start - indent, mark, indent };
+  });
   if (!blocks.length) return true;
   const current = blocks[0].mark.trimEnd().length;
   const insert = current >= 3 ? '' : '#'.repeat(current + 1) + ' ';
-  return changeBlocks(view, blocks.map(({ start, mark }) => ({ from: start, to: start + mark.length, insert })));
+  return changeBlocks(view, blocks.map(({ start, mark, indent }) => (
+    { from: start, to: start + indent + mark.length, insert }
+  )));
 };
 
 /**
@@ -610,8 +636,9 @@ function numberedStep(state: EditorState, into: boolean): number | null {
     const at = above[1].length;
     if (into ? at > indent : at >= indent) continue;
     if (!/^\d/.test(above[2])) return null;
-    if (!into) return at - indent;
     const step = at + above[2].length - indent;
+    // Past the number's text column it is nested deeper: back to there first.
+    if (!into) return step < 0 ? step : at - indent;
     return step > 0 ? step : null;
   }
   return null;
@@ -625,11 +652,26 @@ const moveItem = (into: boolean, usual: Command): Command => (view) => {
   const step = state.selection.ranges.length === 1 ? numberedStep(state, into) : null;
   if (step === null) return usual(view);
   const { from, to } = state.selection.main;
-  const changes: ChangeSpec[] = [];
+  const lines: Line[] = [];
   for (let pos = from; pos <= to;) {
     const line = state.doc.lineAt(pos);
     pos = line.to + 1;
     if (line.from === to && from < to) break;
+    lines.push(line);
+  }
+  // What is nested under the last item goes along, or a move this wide would
+  // change what it belongs to.
+  const depth = (line: Line): number => line.text.search(/\S/);
+  const last = lines[lines.length - 1];
+  for (let n = last.number + 1; n <= state.doc.lines; n++) {
+    const line = state.doc.line(n);
+    if (depth(line) <= depth(last)) break;
+    lines.push(line);
+  }
+  // A tab's width depends on what is in front of it: leave those to CodeMirror.
+  if (lines.some((line) => /^ *\t/.test(line.text))) return usual(view);
+  const changes: ChangeSpec[] = [];
+  for (const line of lines) {
     if (step > 0 && line.length) changes.push({ from: line.from, insert: ' '.repeat(step) });
     else if (step < 0) changes.push({ from: line.from, to: line.from + Math.min(-step, /^ */.exec(line.text)![0].length) });
   }
@@ -673,7 +715,7 @@ export const insertNewlineContinueMarkup: Command = (view) => {
     if (!onlyMarkup(state, fromA, toA)) safe = false;
   });
   if (!safe) return false;
-  view.dispatch(tr);
+  replaceMarkers(view, { changes: tr.changes, selection: tr.newSelection, scrollIntoView: true, userEvent: 'input' });
   return true;
 };
 

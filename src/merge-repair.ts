@@ -9,14 +9,15 @@ import * as Y from 'yjs';
  * both insertions: `[xx]`, or `44.` where both wrote `4.`. This keeps the
  * first of such rivals and deletes the others.
  *
- * It only ever deletes, and always the later of two characters whose order is
- * the same everywhere. So peers who repair the same marker at the same time
- * delete the same characters, and repairs can't double anything themselves.
- *
  * `[xx]` and `44.` can also be typed on purpose, or stand there for a moment
- * while someone edits a marker by hand. So the text alone decides nothing: a
- * character goes only if the Yjs items show that its author and the author of
- * the one before it had not seen each other's.
+ * while someone edits a marker by hand. So the text alone decides nothing. A
+ * character goes only if the Yjs items prove that its author had not seen the
+ * one before it, nor the other way round; where they leave that open, the text
+ * stays as it is, doubled or not.
+ *
+ * What goes depends on the document alone, not on how or when it arrived, and
+ * is always the later of two characters whose order is the same everywhere. So
+ * peers make the same repair, and between them never delete both.
  */
 export interface MergeRepair {
   /**
@@ -35,138 +36,106 @@ const REPAIR_ORIGIN = Symbol('merge-repair');
 interface Piece { item: Y.Item; from: number; to: number; alive: boolean }
 
 const NUMBER = {
-  chars: /^\d$/,
+  text: /^\d+$/,
+  char: /^\d$/,
   before: /^[\s>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*$/,
   after: /^[.)](?:[ \t]|$)/,
 };
 const BOX = {
-  chars: /^[ xX]$/,
+  text: /^[ xX]$/,
+  char: /^[ xX]$/,
   before: /^[\s>]*(?:(?:[-*+]|\d+[.)])[ \t]+)+\[$/,
   after: /^\](?:[ \t]|$)/,
 };
 type Marker = typeof NUMBER;
-interface Loser { id: Y.ID; winner: Y.ID; shared: boolean }
 
-const key = (client: number, clock: number): string => `${client}:${clock}`;
+const key = (id: Y.ID): string => `${id.client}:${id.clock}`;
 const textOf = (item: Y.Item): string | null =>
   !item.deleted && item.content instanceof Y.ContentString ? item.content.str : null;
+/** The marker an item may be a replacement in: it holds nothing else. */
+const markerOf = (item: Y.Item): Marker | null => {
+  const text = textOf(item);
+  return text === null ? null : [NUMBER, BOX].find((m) => m.text.test(text)) ?? null;
+};
+const idsOf = ({ item, from, to }: Piece): Y.ID[] =>
+  Array.from({ length: to - from }, (_, i) => Y.createID(item.id.client, item.id.clock + from + i));
+
+/** The marker's characters around `item`, deleted ones included, in order. */
+function markerAround(item: Y.Item, { char }: Marker): Piece[] {
+  const sides = (['left', 'right'] as const).map((step) => {
+    const pieces: Piece[] = [];
+    for (let n = item[step]; n; n = n[step]) {
+      const text = textOf(n);
+      if (text === null) {
+        pieces.push({ item: n, from: 0, to: n.length, alive: false });
+        continue;
+      }
+      let len = 0;
+      while (len < text.length && char.test(text[step === 'left' ? text.length - 1 - len : len])) len++;
+      if (len > 0) {
+        pieces.push({ item: n, alive: true, ...(step === 'left' ? { from: text.length - len, to: text.length } : { from: 0, to: len }) });
+      }
+      if (len < text.length) break;
+    }
+    return pieces;
+  });
+  return [...sides[0].reverse(), { item, from: 0, to: item.length, alive: true }, ...sides[1]];
+}
+
+/** The pieces that lost to one before them. */
+function losersOf(pieces: Piece[]): Piece[] {
+  const at = (id: Y.ID | null, missing: number): number => {
+    if (!id) return missing;
+    const i = pieces.findIndex(({ item }) =>
+      item.id.client === id.client && item.id.clock <= id.clock && id.clock < item.id.clock + item.length);
+    return i < 0 ? missing : i;
+  };
+  // An item records the characters its author saw on either side of it. t,
+  // after k, had not seen k if it was put to the right of something before k.
+  const unaware = (t: number, k: number): boolean => at(pieces[t].item.origin, -1) < k;
+  // And k had not seen t if it was put to the left of something after t; or
+  // to the left of one that had not, which it then replaced (replace-markers.ts).
+  const replacedWithout = (k: number, t: number): boolean => {
+    let right = k;
+    while (right < t) right = at(pieces[right].item.rightOrigin, Infinity);
+    return right > t;
+  };
+  const kept: number[] = [];
+  const lost: Piece[] = [];
+  pieces.forEach((piece, t) => {
+    if (!piece.alive) return;
+    if (kept.some((k) => unaware(t, k) && replacedWithout(k, t))) lost.push(piece);
+    else kept.push(t);
+  });
+  return lost;
+}
 
 export function setupMergeRepair(ytext: Y.Text, undoManager: Y.UndoManager): MergeRepair {
   const ydoc = ytext.doc!;
   let started = false;
-  // Characters that lost to another, by key, until they are deleted.
-  // `shared`: every peer can tell. Otherwise only this session knows.
-  let losers = new Map<string, Loser>();
-  // Every character that won, for undo (below).
-  const winners = new Set<string>();
-
-  /** The marker's characters around `item`, deleted ones included, in order. */
-  const markerAround = (item: Y.Item, { chars }: Marker): Piece[] => {
-    const pieces: Piece[] = [{ item, from: 0, to: item.length, alive: true }];
-    for (const step of ['left', 'right'] as const) {
-      for (let n = item[step]; n; n = n[step]) {
-        const text = textOf(n);
-        let piece: Piece = { item: n, from: 0, to: n.length, alive: false };
-        if (text !== null) {
-          let len = 0;
-          while (len < text.length && chars.test(text[step === 'left' ? text.length - 1 - len : len])) len++;
-          if (len === 0) break;
-          piece = step === 'left'
-            ? { item: n, from: text.length - len, to: text.length, alive: true }
-            : { item: n, from: 0, to: len, alive: true };
-        }
-        if (step === 'left') pieces.unshift(piece);
-        else pieces.push(piece);
-        if (text !== null && piece.to - piece.from < text.length) break;
-      }
-    }
-    return pieces;
-  };
+  // What this session has seen lose, by key, with the character it had
+  // replaced. For undo (below).
+  const lost = new Map<string, Y.ID | null>();
 
   const indexOf = (id: Y.ID): number | null =>
     Y.createAbsolutePositionFromRelativePosition(
       Y.createRelativePositionFromJSON({ item: { client: id.client, clock: id.clock } }), ydoc,
     )?.index ?? null;
-  const alive = (id: Y.ID): boolean => {
-    const item = Y.getItem(ydoc.store, id);
-    return item instanceof Y.Item && !item.deleted;
-  };
 
   /** Whether these pieces are the marker of a list item, not digits or an x in the text. */
   const isMarker = (pieces: Piece[], marker: Marker): boolean => {
     const shown = pieces.filter((p) => p.alive);
-    const start = indexOf(Y.createID(shown[0].item.id.client, shown[0].item.id.clock + shown[0].from));
+    const start = indexOf(idsOf(shown[0])[0]);
     if (start === null) return false;
     const text = ytext.toString();
     const end = start + shown.reduce((n, p) => n + p.to - p.from, 0);
     const lineEnd = text.indexOf('\n', end);
-    return marker.before.test(text.slice(text.lastIndexOf('\n', start - 1) + 1, start))
+    return marker.before.test(text.slice(start === 0 ? 0 : text.lastIndexOf('\n', start - 1) + 1, start))
       && marker.after.test(text.slice(end, lineEnd < 0 ? undefined : lineEnd));
   };
 
-  const findRivals = (pieces: Piece[], marker: Marker, tr: Y.Transaction): void => {
-    const at = (id: Y.ID | null, missing: number): number => {
-      if (!id) return missing;
-      const i = pieces.findIndex(({ item }) =>
-        item.id.client === id.client && item.id.clock <= id.clock && id.clock < item.id.clock + item.length);
-      return i < 0 ? missing : i;
-    };
-    const isNew = (item: Y.Item): boolean => item.id.clock >= (tr.beforeState.get(item.id.client) ?? 0);
-    // Did the author of piece t write it without having seen piece k, before it?
-    const unaware = (t: number, k: number): boolean => {
-      // An item's origin is the character its author saw to its left. If that
-      // is k or something after it, t may still replace, or continue, an
-      // earlier edit made without k. One deleted before this transaction says
-      // nothing: typing after k also skips over deleted characters.
-      for (let i = t; ;) {
-        const o = at(pieces[i].item.origin, -1);
-        if (o < k) return true;
-        if (o === k) return false;
-        const { item } = pieces[o];
-        if (!isNew(item) && !Y.isDeleted(tr.deleteSet, item.id) && !losers.has(key(item.id.client, item.id.clock))) return false;
-        i = o;
-      }
-    };
-    // Ours, and k only arrives now. This settles what the items leave open.
-    const ours = (t: number, k: number): boolean =>
-      pieces[t].item.id.client === ydoc.clientID && !isNew(pieces[t].item) && isNew(pieces[k].item);
-    const kept: number[] = [];
-    let checked = false;
-    for (let t = 0; t < pieces.length; t++) {
-      if (!pieces[t].alive) continue;
-      // The right origin is the character k's author saw to its right.
-      const rivals = kept.filter((k) => at(pieces[k].item.rightOrigin, Infinity) > t);
-      const shared = rivals.find((k) => unaware(t, k));
-      const winner = shared ?? rivals.find((k) => ours(t, k));
-      if (winner === undefined) {
-        kept.push(t);
-        continue;
-      }
-      if (!checked && !isMarker(pieces, marker)) return;
-      checked = true;
-      const { item, from, to } = pieces[t];
-      const won = pieces[winner];
-      const winnerId = Y.createID(won.item.id.client, won.item.id.clock + won.from);
-      winners.add(key(winnerId.client, winnerId.clock));
-      for (let i = from; i < to; i++) {
-        losers.set(key(item.id.client, item.id.clock + i), {
-          id: Y.createID(item.id.client, item.id.clock + i), winner: winnerId, shared: shared !== undefined,
-        });
-      }
-    }
-  };
-
-  // Undoing an edit that lost (or was overwritten since) brings back what it
-  // had replaced, next to what stands there now: `[ x]`. What came back goes.
-  const dropRestored = (pieces: Piece[], marker: Marker, item: Y.Item): Y.ID[] => {
-    const other = pieces.some((p) => p.alive && p.item !== item
-      && (marker === BOX || winners.has(key(p.item.id.client, p.item.id.clock + p.from))));
-    if (!other || !isMarker(pieces, marker)) return [];
-    return Array.from({ length: item.length }, (_, i) => Y.createID(item.id.client, item.id.clock + i));
-  };
-
-  const remove = (ids: Y.ID[], shared: boolean): void => {
-    if (ids.length === 0) return;
+  const remove = (ids: Map<string, Y.ID>, shared: boolean): void => {
+    if (ids.size === 0) return;
     // Every peer who gets both edits makes a shared repair too. So it is not
     // sent with our edits but applied under the origin that means "from the
     // chat": opening the app announces no edit, and no one gets the deletion
@@ -174,51 +143,79 @@ export function setupMergeRepair(ytext: Y.Text, undoManager: Y.UndoManager): Mer
     // collab.ts passes it on later, quietly, if the chat still lacks it.
     ydoc.transact((tr) => {
       if (shared) tr.meta.set(SHARED_REPAIR, true);
-      for (const id of ids) {
+      for (const id of ids.values()) {
         const index = indexOf(id);
         if (index !== null) ytext.delete(index, 1);
       }
     }, shared ? ydoc.clientID : REPAIR_ORIGIN);
   };
 
-  const removeLosers = (): void => {
-    // One may be gone since, by a repair in the log or by hand.
-    const left = [...losers.values()].filter(({ id, winner }) => alive(id) && alive(winner));
-    losers = new Map();
-    for (const shared of [true, false]) remove(left.filter((l) => l.shared === shared).map((l) => l.id), shared);
+  const repair = (items: Iterable<Y.Item>): void => {
+    const ids = new Map<string, Y.ID>();
+    for (const item of items) {
+      const marker = markerOf(item);
+      if (!marker) continue;
+      const pieces = markerAround(item, marker);
+      if (pieces.filter((p) => p.alive).length < 2) continue;
+      const losers = losersOf(pieces);
+      if (losers.length === 0 || !isMarker(pieces, marker)) continue;
+      for (const piece of losers) {
+        for (const id of idsOf(piece)) {
+          ids.set(key(id), id);
+          lost.set(key(id), piece.item.rightOrigin);
+        }
+      }
+    }
+    remove(ids, true);
   };
 
-  // Runs for every stored batch at startup, so it looks at new items only, and
-  // at the text only once two of them turn out to be rivals.
+  // Undoing our edit after it lost brings back the character it had replaced,
+  // next to the one that won: `[x ]`. Redo brings back the loser itself. Either
+  // goes again. Nothing else does: every other undo restores what stood there.
+  const dropRestored = (items: Iterable<Y.Item>): void => {
+    if (lost.size === 0) return;
+    const replaced = new Set([...lost.values()].filter((id) => id !== null).map(key));
+    const ids = new Map<string, Y.ID>();
+    for (const item of items) {
+      const marker = markerOf(item);
+      if (!marker) continue;
+      const pieces = markerAround(item, marker);
+      const source = pieces.find((p) => p.item.redone && key(p.item.redone) === key(item.id))?.item;
+      if (!source || !(lost.has(key(source.id)) || replaced.has(key(source.id)))) continue;
+      if (!pieces.some((p) => p.alive && p.item !== item) || !isMarker(pieces, marker)) continue;
+      for (const id of idsOf({ item, from: 0, to: item.length, alive: true })) {
+        ids.set(key(id), id);
+        // A copy that comes back again by redo or undo goes as well.
+        lost.set(key(id), source.id);
+      }
+    }
+    remove(ids, false);
+  };
+
   ydoc.on('afterTransaction', (tr: Y.Transaction) => {
     const undo = tr.origin === undoManager;
-    if (tr.local && !undo) return;
-    const restored: Y.ID[] = [];
+    if (!started || (tr.local && !undo)) return;
+    const items: Y.Item[] = [];
     for (const [client, clock] of tr.afterState) {
       const before = tr.beforeState.get(client) ?? 0;
       if (clock <= before) continue;
       const structs = ydoc.store.clients.get(client)!;
       for (let i = Y.findIndexSS(structs, before); i < structs.length; i++) {
         const item = structs[i];
-        if (!(item instanceof Y.Item) || item.parent !== ytext) continue;
-        const text = textOf(item);
-        if (text === null) continue;
-        const marker = /^\d+$/.test(text) ? NUMBER : BOX.chars.test(text) ? BOX : null;
-        if (!marker) continue;
-        const pieces = markerAround(item, marker);
-        if (pieces.filter((p) => p.alive).length < 2) continue;
-        if (undo) restored.push(...dropRestored(pieces, marker, item));
-        else findRivals(pieces, marker, tr);
+        if (item instanceof Y.Item && item.parent === ytext) items.push(item);
       }
     }
-    remove(restored, false);
-    if (started) removeLosers();
+    if (undo) dropRestored(items);
+    else repair(items);
   });
 
   return {
     start: () => {
       started = true;
-      removeLosers();
+      // Once over the text as it stands, however long the log was.
+      const items: Y.Item[] = [];
+      for (let item = ytext._start; item; item = item.right) if (!item.deleted) items.push(item);
+      repair(items);
     },
   };
 }
