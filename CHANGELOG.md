@@ -22,6 +22,10 @@ All notable changes to MD-Docs are documented here. This project adheres to
   the `>` instead of in front of it.
 - One press of Indent nests an item under a numbered one, which takes three
   spaces or more, and one press of Outdent takes it out again.
+- An emoji where a long first line is cut for the document's title no longer
+  stops edits from being saved to the chat.
+- The document's title keeps the underscores of `snake_case` names, and no
+  longer keeps the end of a link whose address has parentheses.
 
 ## [0.6.2] - 2026-12-28
 

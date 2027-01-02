@@ -26,6 +26,11 @@ test('titleFromMarkdown reduces a markdown line to plaintext', () => {
     ['***bold italic***', 'bold italic'],
     ['**unclosed bold', 'unclosed bold'],      // stray markers stripped
     ['# `code` **and** *more*', 'code and more'],
+    ['snake_case_name and __init__', 'snake_case_name and init'], // `_` inside a word is text
+    ['_über_ größe_ä', 'über größe_ä'],
+    ['**_both_** *a*_b_', 'both ab'],
+    ['[a](http://x/y_(z)) end', 'a end'],      // parentheses in the URL
+    ['[a](u) (b) [c](v)', 'a (b) c'],
   ];
   for (const [input, want] of cases)
     assert.equal(titleFromMarkdown(input), want, `titleFromMarkdown(${JSON.stringify(input)})`);
@@ -222,11 +227,31 @@ test('an unsent deletion still goes out, quietly: it carries no client ID to cal
   localStorage.removeItem(DRAFT_KEY);
 });
 
-test('an empty or marker-only first line still yields a title', () => {
-  // getEditInfo() falls back to "Untitled" and clips at 60 chars; both matter
-  // because this string is the document name every peer sees in their chat.
-  assert.equal(titleFromMarkdown('#  ') || 'Untitled', 'Untitled');
-  assert.equal((titleFromMarkdown('# ' + 'x'.repeat(200)) || 'Untitled').slice(0, 60).length, 60);
+// The title goes out with every save, as the document name every peer sees in
+// their chat.
+async function sentTitle(firstLine: string): Promise<string | undefined> {
+  localStorage.removeItem(DRAFT_KEY);
+  const sent = mockWebxdc([]);
+  const collab = createCollab();
+  await settle();
+  collab.ytext.insert(0, firstLine + '\nbody');
+  collab.provider.syncToChatPeers();
+  assert.equal(sent.length, 1);
+  return sent[0].document;
+}
+
+test('an empty or marker-only first line still yields a title', async () => {
+  assert.equal(await sentTitle('#  '), 'Untitled');
+  assert.equal(await sentTitle('# ' + 'x'.repeat(200)), 'x'.repeat(60));
+});
+
+test('the title never holds half an emoji, which the messenger refuses', async () => {
+  // Half a surrogate pair is not valid Unicode: Delta Chat's core fails to
+  // parse the update, so nothing is saved while that line stands.
+  const x = 'x'.repeat(59);
+  assert.equal(await sentTitle(`# ${x}🎉 at home`), `${x}🎉`, 'cut after the emoji, not inside');
+  assert.equal(await sentTitle(`# ${x}x🎉`), `${x}x`);
+  assert.equal(await sentTitle('# half \ud83c here'), 'half \ufffd here', 'one already in the text');
 });
 
 test('a draft that is not valid Yjs data is discarded, not fatal on startup', () => {
