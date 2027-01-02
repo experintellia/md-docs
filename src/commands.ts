@@ -2,15 +2,17 @@ import {
   EditorSelection,
   type ChangeSpec,
   type EditorState,
+  type Line,
   type SelectionRange,
   type Transaction,
 } from '@codemirror/state';
-import { moveLineDown, moveLineUp } from '@codemirror/commands';
+import { indentLess, indentMore, moveLineDown, moveLineUp } from '@codemirror/commands';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
-import type { SyntaxNode } from '@lezer/common';
-import type { Command, KeyBinding } from '@codemirror/view';
+import type { SyntaxNode, Tree } from '@lezer/common';
+import type { Command, EditorView, KeyBinding } from '@codemirror/view';
 import { insertNewlineContinueMarkupCommand, deleteMarkupBackward } from '@codemirror/lang-markdown';
 import { HIGHLIGHT_COLORS } from './live-preview/highlight.ts';
+import { dispatchTicks } from './dispatch-ticks.ts';
 
 type RangeChange = { changes: ChangeSpec; range: SelectionRange };
 interface Span { from: number; to: number }
@@ -483,109 +485,207 @@ function codeRange(state: EditorState, range: SelectionRange): RangeChange {
 
 export const toggleInlineCode = command(codeRange);
 
-/** Cycle the current line's heading level: none -> H1 -> H2 -> H3 -> none. */
-export const cycleHeading: Command = (view) => {
-  const { state } = view;
-  const line = state.doc.lineAt(state.selection.main.head);
-  const m = /^(#{1,6})\s/.exec(line.text);
-  const current = m ? m[1].length : 0;
-  const next = current >= 3 ? 0 : current + 1;
-  const removeLen = m ? m[0].length : 0;
-  const prefix = next === 0 ? '' : '#'.repeat(next) + ' ';
-  view.dispatch({
-    changes: { from: line.from, to: line.from + removeLen, insert: prefix },
-    // On an empty line the cursor sits at the insertion point and CM would leave
-    // it before the inserted "# "; park it after the marker to type the heading.
-    // A non-empty line maps the cursor through the change correctly on its own.
-    ...(line.length === 0 ? { selection: { anchor: line.from + prefix.length } } : {}),
-  });
+/** What a line starts with, as the block commands below see it. */
+interface Block {
+  /** Where its own text or marker starts, after any indentation and `>`. */
+  start: number;
+  /** The text from there on. */
+  text: string;
+  /** Its list marker with the space after it (`- `, `1. `), or ''. */
+  marker: string;
+  /** Its `[ ]` after that, if it is a task. */
+  box: string;
+}
+
+/** Blocks whose lines are no paragraphs or items: a marker in front of them
+ *  breaks the block, or is lost among its text (`# ` in a shell script). */
+const OPAQUE = new Set([
+  'FencedCode', 'CodeBlock', 'MathBlock', 'HTMLBlock', 'CommentBlock', 'Table', 'HorizontalRule', 'LinkReference',
+]);
+function isOpaque(tree: Tree, pos: number): boolean {
+  for (let n: SyntaxNode | null = tree.resolveInner(pos, 1); n; n = n.parent) if (OPAQUE.has(n.name)) return true;
+  return false;
+}
+
+/**
+ * The lines the block commands change: all the selection touches, except blank
+ * ones between others, code, tables and the like among several, and a
+ * callout's `> [!note]` line, which any marker in front of it would turn back
+ * into a plain quote.
+ */
+function selectedBlocks(state: EditorState): Block[] {
+  const blocks: Block[] = [];
+  let { from, to } = state.selection.main;
+  // Nothing but blank lines: the caret's own then, as with no selection.
+  if (!/\S/.test(state.sliceDoc(state.doc.lineAt(from).from, state.doc.lineAt(to).to))) from = to = state.selection.main.head;
+  const several = state.doc.lineAt(from).number < state.doc.lineAt(to).number;
+  const tree = several ? ensureSyntaxTree(state, to, 500) : null;
+  for (let pos = from; pos <= to;) {
+    const line = state.doc.lineAt(pos);
+    pos = line.to + 1;
+    // A selection that ends at the start of a line shows nothing of it.
+    if (line.from === to && from < to) break;
+    const lead = /^(?:[ \t]*>)*[ \t]*/.exec(line.text)![0];
+    const text = line.text.slice(lead.length);
+    if (lead.includes('>') && /^\[![^\]]+\]/.test(text)) continue;
+    if (!text && from < to) continue;
+    if (tree && isOpaque(tree, line.from + lead.length)) continue;
+    const marker = /^(?:[-*+]|\d{1,9}[.)])(?:[ \t]{1,4}(?=\[[ xX]\](?:[ \t]|$))|[ \t])/.exec(text)?.[0] ?? '';
+    // `(?=[ \t]|$)`, not a literal space: an empty task item sits at the end of
+    // the line (`- [ ]`) with no trailing space, and matching only the spaced
+    // form inserted a second checkbox instead of ticking the first. A tab after
+    // the box is a task item per GFM too.
+    const box = marker && (/^\[[ xX]\](?=[ \t]|$)/.exec(text.slice(marker.length))?.[0] ?? '');
+    blocks.push({ start: line.from + lead.length, text, marker, box });
+  }
+  return blocks;
+}
+
+/** Apply a block command's changes. The caret and the selection stay on their
+ *  text, behind a marker inserted where they are. */
+function changeBlocks(view: EditorView, changes: ChangeSpec[]): boolean {
+  if (changes.length) {
+    const set = view.state.changes(changes);
+    dispatchTicks(view, { changes: set, selection: view.state.selection.map(set, 1) });
+  }
   return true;
+}
+
+/** Cycle the heading level: none -> H1 -> H2 -> H3 -> none. Several lines all
+ *  get the level that comes after the first one's. */
+export const cycleHeading: Command = (view) => {
+  const { doc } = view.state;
+  const blocks = selectedBlocks(view.state).map(({ start, text }) => {
+    const mark = /^#{1,6}\s/.exec(text)?.[0] ?? '';
+    // Indented four columns or more, a `#` is code. A heading has no use for
+    // the indentation, so it goes.
+    const indent = /^(?: {4,}| *\t)[ \t]*$/.exec(doc.sliceString(doc.lineAt(start).from, start))?.[0].length ?? 0;
+    return { start: start - indent, mark, indent };
+  });
+  if (!blocks.length) return true;
+  const current = blocks[0].mark.trimEnd().length;
+  const insert = current >= 3 ? '' : '#'.repeat(current + 1) + ' ';
+  return changeBlocks(view, blocks.map(({ start, mark, indent }) => (
+    { from: start, to: start + indent + mark.length, insert }
+  )));
 };
 
 /**
- * Toggle a task checklist on the current line:
- *  - task item    -> flip [ ] <-> [x]
- *  - bullet item  -> insert "[ ] " after the marker
- *  - anything else -> prepend "- [ ] " (keeping indentation)
+ * Toggle a task checklist on the selected lines:
+ *  - all are tasks -> tick them, or untick if all are ticked
+ *  - otherwise     -> make those tasks that are none: a list item gets "[ ] "
+ *                     after its marker, anything else "- [ ] " in front
  */
 export const toggleChecklist: Command = (view) => {
-  const { state } = view;
-  const line = state.doc.lineAt(state.selection.main.head);
-  const text = line.text;
-
-  // `(?=[ \t]|$)`, not a literal space: an empty task item sits at the end of
-  // the line (`- [ ]`) with no trailing space, and matching only the spaced
-  // form made this insert a second checkbox instead of ticking the first.
-  // A tab after the box is a task item per GFM too.
-  const task = /^(\s*[-*+] )\[([ xX])\](?=[ \t]|$)/.exec(text);
-  if (task) {
-    const checked = task[2] !== ' ';
-    const stateCharPos = line.from + task[1].length + 1; // char inside the [ ]
-    view.dispatch({
-      changes: { from: stateCharPos, to: stateCharPos + 1, insert: checked ? ' ' : 'x' },
-    });
-    return true;
+  const blocks = selectedBlocks(view.state);
+  if (blocks.every((b) => b.box)) {
+    const done = blocks.every((b) => b.box[1] !== ' ');
+    return changeBlocks(view, blocks.filter((b) => (b.box[1] !== ' ') === done).map((b) => {
+      const from = b.start + b.marker.length + 1; // the character inside the [ ]
+      return { from, to: from + 1, insert: done ? ' ' : 'x' };
+    }));
   }
-
-  const bullet = /^(\s*[-*+] )/.exec(text);
-  if (bullet) {
-    const pos = line.from + bullet[1].length;
-    const insert = '[ ] ';
-    // Explicit selection: keep the cursor after the inserted marker, not in
-    // front of it (CM's default left-association would strand it before [ ]).
-    view.dispatch({
-      changes: { from: pos, to: pos, insert },
-      selection: { anchor: pos + insert.length },
-    });
-    return true;
-  }
-
-  const indent = /^(\s*)/.exec(text)![1];
-  const pos = line.from + indent.length;
-  const insert = '- [ ] ';
-  view.dispatch({
-    changes: { from: pos, to: pos, insert },
-    selection: { anchor: pos + insert.length },
-  });
-  return true;
+  return changeBlocks(view, blocks.filter((b) => !b.box).map((b) => (
+    { from: b.start + b.marker.length, insert: b.marker ? '[ ] ' : '- [ ] ' }
+  )));
 };
 
 /**
- * Toggle a bullet on the current line:
- *  - task item   -> plain bullet (strip the "[ ] " checkbox, keep the marker)
- *  - bullet item -> remove the marker
- *  - anything else -> prepend "- " (keeping indentation)
+ * Toggle a bullet on the selected lines:
+ *  - all are plain bullets -> remove the markers
+ *  - otherwise -> a task loses its "[ ] " checkbox but keeps its marker, a
+ *    number becomes a bullet, and anything else gets "- " in front
  *
  * The task case makes the bullet button the inverse of the checklist button:
  * checklist turns a bullet into a task, bullet turns a task back into a bullet.
  */
 export const toggleBullet: Command = (view) => {
+  const blocks = selectedBlocks(view.state);
+  const isBullet = (b: Block): boolean => /^[-*+]/.test(b.marker) && !b.box;
+  if (blocks.every(isBullet)) {
+    return changeBlocks(view, blocks.map((b) => ({ from: b.start, to: b.start + b.marker.length })));
+  }
+  return changeBlocks(view, blocks.filter((b) => !isBullet(b)).map((b) => {
+    if (!b.box) return { from: b.start, to: b.start + b.marker.length, insert: '- ' };
+    const from = b.start + b.marker.length;
+    const space = b.text.length > b.marker.length + b.box.length ? 1 : 0;
+    return { from, to: from + b.box.length + space };
+  }));
+};
+
+const ITEM = /^( *)((?:[-*+]|\d{1,9}[.)]) {1,4})/;
+
+/**
+ * How far the selected item has to move to nest under the numbered item above
+ * it (`into`), or to come out from under it. Its text starts three columns in
+ * or more, not at the two of the usual indentation. Null where that does: next
+ * to bullets, and outside lists.
+ */
+function numberedStep(state: EditorState, into: boolean): number | null {
+  const first = state.doc.lineAt(state.selection.main.from);
+  const item = ITEM.exec(first.text);
+  if (!item) return null;
+  const indent = item[1].length;
+  for (let n = first.number - 1; n > 0; n--) {
+    const { text } = state.doc.line(n);
+    const above = ITEM.exec(text);
+    if (!above) {
+      if (/^\S/.test(text)) return null; // a paragraph: the list above it has ended
+      continue;
+    }
+    const at = above[1].length;
+    if (into ? at > indent : at >= indent) continue;
+    if (!/^\d/.test(above[2])) return null;
+    const step = at + above[2].length - indent;
+    // Past the number's text column it is nested deeper: back to there first.
+    if (!into) return step < 0 ? step : at - indent;
+    return step > 0 ? step : null;
+  }
+  return null;
+}
+
+/** Tab and Shift-Tab: one press nests an item under the one above it, or takes
+ *  it out again, together with the other selected lines. */
+const moveItem = (into: boolean, usual: Command): Command => (view) => {
   const { state } = view;
-  const line = state.doc.lineAt(state.selection.main.head);
-  const text = line.text;
-
-  // Task item: drop only the "[ ] " checkbox, leaving a plain bullet.
-  const task = /^(\s*[-*+] )(\[[ xX]\](?:[ \t]|$))/.exec(text);
-  if (task) {
-    const from = line.from + task[1].length;
-    view.dispatch({ changes: { from, to: from + task[2].length, insert: '' } });
-    return true;
+  if (state.readOnly) return false;
+  const step = state.selection.ranges.length === 1 ? numberedStep(state, into) : null;
+  if (step === null) return usual(view);
+  const { from, to } = state.selection.main;
+  const lines: Line[] = [];
+  for (let pos = from; pos <= to;) {
+    const line = state.doc.lineAt(pos);
+    pos = line.to + 1;
+    if (line.from === to && from < to) break;
+    lines.push(line);
   }
-
-  const bullet = /^(\s*)([-*+] )/.exec(text);
-  if (bullet) {
-    const from = line.from + bullet[1].length;
-    view.dispatch({ changes: { from, to: from + bullet[2].length, insert: '' } });
-    return true;
+  // What is nested under the last item goes along, or a move this wide would
+  // change what it belongs to.
+  const depth = (line: Line): number => line.text.search(/\S/);
+  const last = lines[lines.length - 1];
+  for (let n = last.number + 1; n <= state.doc.lines; n++) {
+    const line = state.doc.line(n);
+    if (depth(line) < 0) continue;
+    if (depth(line) <= depth(last)) break;
+    lines.push(line);
   }
-  const indent = /^(\s*)/.exec(text)![1];
-  const pos = line.from + indent.length;
+  // A tab's width depends on what is in front of it: leave those to CodeMirror.
+  if (lines.some((line) => /^ *\t/.test(line.text))) return usual(view);
+  const changes: ChangeSpec[] = [];
+  for (const line of lines) {
+    if (step > 0 && line.length) changes.push({ from: line.from, insert: ' '.repeat(step) });
+    else if (step < 0) changes.push({ from: line.from, to: line.from + Math.min(-step, /^ */.exec(line.text)![0].length) });
+  }
+  const set = state.changes(changes);
   view.dispatch({
-    changes: { from: pos, to: pos, insert: '- ' },
-    selection: { anchor: pos + 2 },
+    changes: set,
+    selection: state.selection.map(set, 1),
+    userEvent: into ? 'input.indent' : 'delete.dedent',
   });
   return true;
 };
+export const indentItem = moveItem(true, indentMore);
+export const outdentItem = moveItem(false, indentLess);
 
 const continueMarkup = insertNewlineContinueMarkupCommand({ nonTightLists: false });
 
@@ -637,6 +737,7 @@ export const markdownKeymap: KeyBinding[] = [
   { key: 'Mod-Shift-h', run: cycleHeading },
   { key: 'Mod-Shift-8', run: toggleBullet },
   { key: 'Mod-Shift-c', run: toggleChecklist },
+  { key: 'Tab', run: indentItem, shift: outdentItem },
 ];
 
 /** Ctrl+Up/Down moves the caret's line (or the selected lines) up or down.

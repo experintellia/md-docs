@@ -5,6 +5,24 @@ All notable changes to MD-Docs are documented here. This project adheres to
 
 ## [Unreleased]
 
+### Changed
+- Checklist, Bullet and Heading change every selected line, not just one. Code,
+  tables and separators in the selection stay as they are.
+- Checklist and Bullet work on numbered items: Checklist adds a checkbox after
+  the number or ticks the one there, Bullet turns the number into a bullet.
+
+### Fixed
+- Two people ticking the same task at once no longer destroys its checkbox
+  (#109), and two people pressing Enter in the same numbered list no longer runs
+  numbers together (`44.`). That can still happen if both press it several times
+  without a connection.
+- Checklist and Bullet leave the cursor in the text instead of moving it in
+  front of the line's first word.
+- In a quote or callout, Checklist, Bullet and Heading put their marker after
+  the `>` instead of in front of it.
+- One press of Indent nests an item under a numbered one, which takes three
+  spaces or more, and one press of Outdent takes it out again.
+
 ## [0.6.2] - 2026-12-28
 
 ### Changed

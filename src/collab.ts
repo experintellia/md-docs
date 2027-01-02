@@ -3,6 +3,7 @@ import { Awareness } from 'y-protocols/awareness';
 import WebxdcProvider from 'y-webxdc';
 import { fromUint8Array, toUint8Array } from 'js-base64';
 import { setupHistory, type History } from './history.ts';
+import { SHARED_REPAIR, setupMergeRepair } from './merge-repair.ts';
 import { createReadModePref, type ReadModePref } from './read-mode.ts';
 
 // localStorage key for the synchronous crash/exit safety net (see below).
@@ -97,6 +98,7 @@ export function createCollab(
   // peer-to-peer transport are set up in realtime.ts (the realtime channel).
   const awareness = new Awareness(ydoc);
   const undoManager = new Y.UndoManager(ytext);
+  const mergeRepair = setupMergeRepair(ytext, undoManager);
 
   // ponytail: no destroy() — a webxdc app is one long-lived page, nothing to
   // tear down. Saving on close is the provider's visibilitychange flush plus
@@ -276,6 +278,10 @@ export function createCollab(
   // though any pass-on carries the full delete set along.
   let live = false;
   let missing: Uint8Array | null = null;
+  // Merge repairs that every peer makes alike (see merge-repair.ts). One of them
+  // has to send it, or whoever opens the app later would have to repair again,
+  // and the history would keep the broken text: the first whose check runs does.
+  let repairs: Uint8Array[] = [];
   let checkTimer: ReturnType<typeof setTimeout> | undefined;
   const arm = (): void => {
     if (live && checkTimer === undefined) checkTimer = setTimeout(check, checkDelay());
@@ -284,6 +290,9 @@ export function createCollab(
   const check = (): void => {
     checkTimer = undefined;
     const chat = history.chatStateVector();
+    const unsent = repairs.filter((u) => !history.holdsDeletions(u));
+    repairs = [];
+    if (unsent.length) history.resend(fromUint8Array(Y.mergeUpdatesV2(unsent)), title());
     if (missing) {
       const still = Y.diffUpdateV2(missing, Y.encodeStateVector(chat));
       if (hasStructs(still)) history.resend(fromUint8Array(still), title());
@@ -305,7 +314,8 @@ export function createCollab(
     missing = hasStructs(now) ? now : null;
     if (missing) arm();
   };
-  ydoc.on('updateV2', (_u: Uint8Array, origin: unknown) => {
+  ydoc.on('updateV2', (u: Uint8Array, origin: unknown, _doc: Y.Doc, tr: Y.Transaction) => {
+    if (tr.meta.has(SHARED_REPAIR)) repairs.push(u);
     // Our client ID as the origin: from the chat, realtime, or the draft.
     if (origin === ydoc.clientID) arm();
   });
@@ -313,6 +323,7 @@ export function createCollab(
   // edit may have come in meanwhile, so one check once it ends.
   void replayDone.then(() => {
     live = true;
+    mergeRepair.start();
     arm();
   });
 

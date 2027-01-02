@@ -1,4 +1,3 @@
-import { indentMore, indentLess } from '@codemirror/commands';
 import type { Command, EditorView } from '@codemirror/view';
 import {
   faCircleQuestion,
@@ -23,6 +22,8 @@ import {
 } from '@fortawesome/free-solid-svg-icons';
 import {
   cycleHeading,
+  indentItem,
+  outdentItem,
   toggleBold,
   toggleHighlight,
   toggleBullet,
@@ -56,8 +57,8 @@ const ACTIONS: Action[] = [
   { icon: () => faSvg(faHighlighter), title: 'Highlight', run: toggleHighlight },
   { icon: () => faSvg(faListUl), title: 'Bullet list', run: toggleBullet, key: 'Mod-Shift-8' },
   { icon: () => faSvg(faSquareCheck), title: 'Checklist item', run: toggleChecklist, key: 'Mod-Shift-c' },
-  { icon: () => faSvg(faOutdent), title: 'Outdent list item', run: indentLess, key: 'Shift-Tab' },
-  { icon: () => faSvg(faIndent), title: 'Indent list item', run: indentMore, key: 'Tab' },
+  { icon: () => faSvg(faOutdent), title: 'Outdent list item', run: outdentItem, key: 'Shift-Tab' },
+  { icon: () => faSvg(faIndent), title: 'Indent list item', run: indentItem, key: 'Tab' },
 ];
 
 /**

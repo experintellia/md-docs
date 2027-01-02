@@ -465,3 +465,26 @@ test('a finger hits a task checkbox 44 px wide and the whole row high, without c
   await expect(second).toBeChecked();
   await expect(page.locator('.md-task-checkbox:checked')).toHaveCount(1);
 });
+
+test('two people who tick a task and press Enter before hearing of each other leave whole markers', async ({ page, context, isMobile }) => {
+  // #109: everyone got `[x][x]`, no checkbox any more, and `33.` for a number.
+  // Without realtime, edits reach the others only through the chat, on close.
+  await serveMockWebxdc(context, 'window.webxdc.joinRealtimeChannel = undefined;');
+  await open(page);
+  await write(page, 'Shop\n1. one\n2. [ ] Milk');
+  await page.reload();
+  const bob = await context.newPage();
+  await open(bob, 'bob');
+  for (const p of [page, bob]) {
+    await press(p.locator('.md-task-checkbox'), isMobile);
+    await press(p.getByText('one'), isMobile);
+    await p.keyboard.press('End');
+    await p.keyboard.press('Enter');
+  }
+  await page.reload();
+  await bob.reload();
+  for (const p of [page, bob]) {
+    await expect(p.locator('.md-task-checkbox')).toBeChecked();
+    await expect(editor(p).locator('.cm-line')).toHaveText(['Shop', '1. one', /^2\.\s*$/, /^2\.\s*$/, /^3\.\s*Milk$/]);
+  }
+});

@@ -1,5 +1,6 @@
 import { WidgetType, type EditorView } from '@codemirror/view';
 import { onPress } from '../../ui/icon.ts';
+import { dispatchTicks } from '../../dispatch-ticks.ts';
 
 // The widget each box currently shows. updateDOM hands the same <input> on to
 // the next widget, so a box focused from the keyboard keeps focus when it
@@ -42,10 +43,17 @@ export class CheckboxWidget extends WidgetType {
       if (view.state.readOnly) return false; // read mode / history viewer
       const { checked, from, to } = shown.get(box)!;
       const focused = document.activeElement === box;
-      view.dispatch({ changes: { from, to, insert: checked ? '[ ]' : '[x]' } });
+      // Only the character in the brackets, so that merge-repair.ts can put it
+      // right when two people tick at once.
+      dispatchTicks(view, { changes: { from: from + 1, to: to - 1, insert: checked ? ' ' : 'x' } });
       // Redrawing its selection, CodeMirror takes focus from a box inside it;
-      // a keyboard user is still on this one, which updateDOM kept.
-      if (focused) box.focus();
+      // a keyboard user is still on this one.
+      // The tick takes two steps, and the box may have been drawn anew between
+      // them, so it is looked up again.
+      if (focused) {
+        const boxes = [...view.contentDOM.querySelectorAll<HTMLElement>('.md-task-checkbox')];
+        (boxes.find((b) => shown.get(b)?.from === from) ?? box).focus();
+      }
       return true;
     });
     return box;

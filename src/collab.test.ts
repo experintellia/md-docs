@@ -679,3 +679,57 @@ test('edits from others that arrived during the startup replay are checked once 
   assert.equal(chatOnly(sent), 'hello world');
   localStorage.removeItem(DRAFT_KEY);
 });
+
+/** The chat log after two people ticked one task without seeing each other. */
+function twoTicks(): { ticked: string[]; repair: string } {
+  const base = new Y.Doc();
+  base.getText(KEY).insert(0, '- [ ] Milk');
+  const start = Y.encodeStateAsUpdateV2(base);
+  const ticks = [1, 2].map((id) => {
+    const doc = new Y.Doc();
+    doc.clientID = id;
+    Y.applyUpdateV2(doc, start);
+    const before = Y.encodeStateVector(doc);
+    doc.getText(KEY).delete(3, 1);
+    doc.getText(KEY).insert(3, 'x');
+    return Y.encodeStateAsUpdateV2(doc, before);
+  });
+  const merged = new Y.Doc();
+  for (const u of [start, ...ticks]) Y.applyUpdateV2(merged, u);
+  assert.equal(merged.getText(KEY).toString(), '- [xx] Milk', 'what the log alone adds up to');
+  const before = Y.encodeStateVector(merged);
+  merged.getText(KEY).delete(4, 1);
+  return { ticked: [start, ...ticks].map((u) => fromUint8Array(u)), repair: fromUint8Array(Y.encodeStateAsUpdateV2(merged, before)) };
+}
+
+test('a checkbox two people ticked at once is repaired on open, and the chat gets the repair once, quietly', async () => {
+  localStorage.removeItem(DRAFT_KEY);
+  const { ticked } = twoTicks();
+  const live = liveWebxdc();
+  const collab = createCollab(undefined, () => 0);
+  for (const u of ticked) live.deliver(u);
+  await settle();
+  assert.equal(collab.ytext.toString(), '- [x] Milk');
+
+  await checks(4);
+  collab.provider.syncToChatPeers();
+  assert.equal(live.sent.length, 1);
+  assert.deepEqual([live.sent[0].payload.resent, live.sent[0].info, live.sent[0].summary], [true, undefined, undefined]);
+  assert.equal(collab.history.versions().pop()!.text, '- [x] Milk', 'the history has it too');
+  localStorage.removeItem(DRAFT_KEY);
+});
+
+test('a repair the chat already has is not sent again', async () => {
+  localStorage.removeItem(DRAFT_KEY);
+  const { ticked, repair } = twoTicks();
+  const live = liveWebxdc();
+  const collab = createCollab(undefined, () => 0);
+  await settle();
+  for (const u of ticked) live.deliver(u); // repaired here as it arrives
+  assert.equal(collab.ytext.toString(), '- [x] Milk');
+  live.deliver(repair); // someone else's check ran first
+  await checks(4);
+  assert.equal(live.sent.length, 0);
+  assert.equal(collab.ytext.toString(), '- [x] Milk');
+  localStorage.removeItem(DRAFT_KEY);
+});
